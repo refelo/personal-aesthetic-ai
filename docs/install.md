@@ -1,6 +1,25 @@
 # 项目安装、更新和卸载
 
-先确认用户指定的**创作项目**和客户端。首次问：「要启用可选作者观点吗？」未答复时省略 `--opinions`，记录为 `unanswered`，保持关闭。明确同意加 `--opinions enable`，拒绝加 `--opinions disable`。这个选择只控制是否使用观点，不下载任何内容。
+先确认用户指定的**创作项目**和客户端。首次问：「要启用可选作者观点吗？」仓库只附原创方法卡，观点由使用者另行提供。没答复就保持关闭，升级时沿用已有选择。
+
+## 只装主 Skill，无需 Python
+
+1. 从[正式版](https://github.com/refelo/personal-aesthetic-ai/releases/latest)下载 `personal-aesthetic-ai.skill` 和同版 `SHA256SUMS`。核对仓库、版本和文件名，计算 `.skill` 的 SHA-256，与校验表对应行逐字比较。不匹配就停止。
+2. `.skill` 是 ZIP。只接受其中唯一的普通文件 `personal-aesthetic-ai/SKILL.md`。使用系统解压库或将副本改名为 `.zip`，在项目外核对原文第一行 `---`、文件头 `name: personal-aesthetic-ai` 和中文描述。
+3. 只在指定项目新建缺少的目录和下面的一份文件。跳过符号链接、目录联接和其他重解析点。检查其他客户端目录，遇到同名 Skill 或手改内容先保留，别覆盖。
+
+| 客户端 | 项目内最终路径 |
+| --- | --- |
+| OpenCode、Codex 或两端共用 | `.agents/skills/personal-aesthetic-ai/SKILL.md` |
+| Claude Code | `.claude/skills/personal-aesthetic-ai/SKILL.md` |
+
+4. 回读副本，与包内文件逐字节比较。重新打开项目，验证客户端能否发现对应名称。没有客户端时只报告已复制和校验。到此即完成，不需要再跑安装器。
+
+手动副本不登记图库、不启用作者观点、不创建安装记录。更新或移除前先比对原版，保留手改。要切换到受管安装，先确认如何保留或移走手动副本。
+
+## 使用项目安装器
+
+需要受管升级、按记录卸载、保存观点选择或安装本地程序时使用。未答复观点选择时省略 `--opinions`，首次记录为 `unanswered`。明确同意加 `--opinions enable`，拒绝加 `--opinions disable`。这个选择不下载任何内容。
 
 在已核对来源的 [Personal Aesthetic AI](https://github.com/refelo/personal-aesthetic-ai) 本地副本中，使用 Python 3.11+。把 `PATH` 换成已存在的项目绝对路径，`codex` 换成用户的客户端。不要把图库、主目录或安装包本身当项目。不要直接运行远端脚本。
 
@@ -20,7 +39,7 @@ python -I -B install.py --project "PATH" --client codex --status
 
 默认只复制 `personal-aesthetic-ai/SKILL.md`。指定 `--skill` 后只处理点名的项，例如 `--skill personal-aesthetic-ai --skill photo-review`。其他客户端目录已有同名 Skill 时先停下，让用户决定保留哪份。
 
-**客户端实测**：[Linux 隔离测试](https://github.com/refelo/personal-aesthetic-ai/actions/runs/52493445555)里，OpenCode 2.6.7 分别从 `.opencode/skills/` 和 `.agents/skills/` 发现四份 Skill，Codex 0.180.0 从受信项目的 `.agents/skills/` 发现四份。两个客户端均完成 MCP 初始化并拿到六个默认工具。这里测试了名称、描述和工具发现，未发送模型对话。Claude Code 仅验证了项目文件和配置。
+**客户端实测**：[Linux 隔离测试](https://github.com/refelo/personal-aesthetic-ai/actions/runs/52498072303)里，OpenCode 2.6.7 分别从 `.opencode/skills/` 和 `.agents/skills/` 发现四份 Skill，Codex 0.180.0 从受信项目的 `.agents/skills/` 发现四份。两个客户端均完成 MCP 初始化并拿到六个默认工具。这里测试了名称、描述和工具发现，未发送模型对话。Claude Code 仅验证了项目文件和配置。
 
 也可在已获准联网的 OpenCode V2 项目中使用 [HTTP Skill 目录](https://opencode.ai/docs/skills)。先核对版本和 [index.json](../skills/index.json)，把 `https://raw.githubusercontent.com/refelo/personal-aesthetic-ai/v0.1.0/skills/` 追加到项目配置的 `skills` 数组。这会提供四个 Skill。需要固定内容时，用核过的完整提交号替换版本标签。不要和本地同名副本重复安装。移除时只撤下该项。
 

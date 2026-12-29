@@ -11,7 +11,8 @@
 ## 安装到指定项目
 
 - 先确认创作项目路径与客户端。首次问是否启用可选的作者观点。仓库只附原创方法卡；未答复保持关闭。升级沿用选择。不要把作者观点或星级推成用户偏好。
-- 从 [最新正式版](https://github.com/refelo/personal-aesthetic-ai/releases/latest) 取附件 `personal-aesthetic-ai-v版本号.zip` 和 `SHA256SUMS`。核对仓库、标签和对应文件的 SHA-256，解压到目标项目以外的空目录。GitHub 自动生成的 `Source code` 压缩包不在这份校验表中。也可使用审阅过的 Git 提交。需要的是文件原文，不要把网页 HTML 当作脚本或 Skill。
+- **只需一个文件或没有 Python**：从[正式版](https://github.com/refelo/personal-aesthetic-ai/releases/latest)取 `personal-aesthetic-ai.skill` 和 `SHA256SUMS`。按[单文件安装](docs/install.md)核对摘要，把包内唯一的 `personal-aesthetic-ai/SKILL.md` 放到项目的 `.agents/skills/`（OpenCode、Codex）或 `.claude/skills/`（Claude Code）下，保留 `personal-aesthetic-ai` 这一层。遇同名或链接停下，不覆盖。回读文件并验证客户端发现后即可结束。手动副本不产生安装记录，不启用观点。
+- **需要受管安装、项目工具或保存观点选择**：从同一正式版取 `personal-aesthetic-ai-v版本号.zip` 和 `SHA256SUMS`。核对仓库、标签和对应文件的 SHA-256，解压到目标项目以外的空目录。GitHub 自动生成的 `Source code` 压缩包不在这份校验表中。也可使用审阅过的 Git 提交。需要的是文件原文，不要把网页 HTML 当作脚本或 Skill。
 - 在源码根目录，用用户认可的 Python 3.11+ 运行以下命令。`PROJECT` 换成已存在的创作项目，`shared` 可用于 OpenCode 和 Codex，单端可用 `opencode`、`codex` 或 `claude`。
 
 ```sh
@@ -21,8 +22,6 @@ python -I -B install.py --project "PROJECT" --client shared --status
 ```
 
 使用发布包时先运行 `python -I -B tools/verify.py`，再检查第一行的安装预览。只有当前授权覆盖目标和文件才应用。若已明确要装本地工具，预览和应用都加 `--tools`；用户明确选择观点时只在前两行加 `--opinions enable` 或 `--opinions disable`，状态和卸载命令不带观点参数。手改或同名冲突先保留，别覆盖。更新、断开来源与卸载见[安装说明](docs/install.md)。
-
-没有 Python 且只需方法时，复制 `skills/personal-aesthetic-ai/SKILL.md` 到目标项目 `.agents/skills/personal-aesthetic-ai/SKILL.md`（OpenCode、Codex）或 `.claude/skills/personal-aesthetic-ai/SKILL.md`（Claude Code）。只新建缺少的文件，不穿越链接。手动副本由用户管理，不产生安装记录，也不启用作者观点。
 
 ## 验证后再交付
 

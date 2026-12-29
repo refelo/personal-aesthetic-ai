@@ -8,6 +8,8 @@
 - [安装](install.md)时加过 `--tools`，在创作项目中运行 `python -I -B .personal-aesthetic-ai/runtime/run.py --project . …`。可用这个文件替换下文的 `run.py`。
 - 安装了本地 wheel 时，用同一环境的 `personal-aesthetic-ai --project "PROJECT" …`。
 
+命令输出为 UTF-8。Windows PowerShell 将中文结果传给 `ConvertFrom-Json` 时，如果出现乱码或解析错误，先在当前终端执行 `[Console]::OutputEncoding = [Text.UTF8Encoding]::new()`。只重读结果或重跑只读查询；写入和付费请求要先核对实际状态。
+
 ## 1. 空项目
 
 ```sh
