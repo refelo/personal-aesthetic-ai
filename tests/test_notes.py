@@ -13,6 +13,7 @@ from personal_aesthetic_ai import notes
 from personal_aesthetic_ai.catalog import Catalog, identify, locator
 from personal_aesthetic_ai.models import Asset, Source
 from personal_aesthetic_ai.project import Project
+from personal_aesthetic_ai.search import Search
 
 
 def pixel(gray):
@@ -173,6 +174,79 @@ class SidecarTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             notes.save_note(self.state, self.key, text="x")
         self.assertEqual(list(outside.iterdir()), [])
+
+    def test_catalog_reads_each_note_once_and_checks_the_name_and_bytes(self):
+        root = self.state.parent
+        library = root / "library"
+        library.mkdir()
+        (library / "a.png").write_bytes(pixel(30))
+        project = Project(root)
+        project.add("refs", "folder", library)
+        ref = Catalog(project).pending()["results"][0]["asset_id"]
+        saved = notes.save_note(project.state, ref, text="窗边")
+        path = next((project.state / "notes").glob("*.json"))
+        raw = path.read_bytes()
+        opened = []
+
+        def count(open_file):
+            def track(name, *args, **kwargs):
+                if name == path or name == str(path):
+                    opened.append(name)
+                return open_file(name, *args, **kwargs)
+
+            return track
+
+        with (
+            patch.object(Path, "open", count(Path.open)),
+            patch.object(os, "open", count(os.open)),
+        ):
+            self.assertFalse(Catalog(project).pending()["results"])
+        self.assertEqual(len(opened), 1)
+        wrong = path.with_name("0" * 64 + ".json")
+        path.rename(wrong)
+        self.assertEqual(Catalog(project).pending()["results"][0]["asset_id"], ref)
+        wrong.rename(path)
+        for damaged in (raw + b"\n", raw.replace("窗边".encode(), "门边".encode())):
+            path.write_bytes(damaged)
+            pending = Catalog(project).pending()
+            self.assertEqual(pending["results"][0]["asset_id"], ref)
+            self.assertTrue(pending["warnings"])
+            self.assertEqual(path.read_bytes(), damaged)
+        path.write_bytes(raw)
+        self.assertEqual(notes.load_note(project.state, ref), saved)
+        os.link(path, root / "other.json")
+        self.assertTrue(Catalog(project).pending()["results"])
+
+    def test_catalog_rejects_linked_note_folder_before_reading(self):
+        root = self.state.parent
+        project = Project(root)
+        state = project.ensure_state()
+        outside = root / "elsewhere"
+        outside.mkdir()
+        directory_link(self, state / "notes", outside)
+        with patch.object(notes, "_read_file", side_effect=AssertionError):
+            with self.assertRaises(ValueError):
+                Catalog(project).pending()
+
+    def test_search_rechecks_bytes_even_if_size_and_time_match(self):
+        root = self.state.parent
+        library = root / "library"
+        library.mkdir()
+        path = library / "lamp.png"
+        path.write_bytes(pixel(120))
+        project = Project(root)
+        project.add("refs", "folder", library)
+        ref = Catalog(project).pending()["results"][0]["asset_id"]
+        notes.save_note(project.state, ref, text="窗边")
+        search = Search(Catalog(project))
+        self.assertEqual(search.query("窗边")["results"][0]["asset_id"], ref)
+        before = path.stat()
+        path.write_bytes(pixel(200))
+        os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+        self.assertEqual(path.stat().st_size, before.st_size)
+        self.assertFalse(search.query("窗边")["results"])
+        current = search.query("lamp -窗边")["results"][0]["asset_id"]
+        self.assertNotEqual(current, ref)
 
 
 class EagleTests(unittest.TestCase):

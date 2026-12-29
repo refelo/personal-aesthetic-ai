@@ -5,7 +5,7 @@
 | `provider` | 输入与输出 | 运行条件 |
 | --- | --- | --- |
 | `visual` | 图片 → 256 维；比较配色和色块位置，不识别人物、动作或故事 | 本地 CPU、Pillow，无需权重 |
-| `clip` | 图片或短句 → 同一模型的向量；维度由模型决定 | 本地 CPU、Pillow、PyTorch、Transformers、已有 CLIP 模型目录 |
+| `clip` | 图片或短句 → 同一模型的向量；维度由模型决定 | 本地 CPU、Pillow、PyTorch、Transformers、已有 CLIP 或 Chinese CLIP 模型目录 |
 | `voyage` | 图片或短句 → `voyage-multimodal-3` 的 1024 维向量 | 联网、单独授权、请求上限、用户自己的服务账户；图片另需 Pillow |
 
 ## 先在本机试一对图
@@ -30,15 +30,26 @@ python -m pip install "torch>=2.7,<3" --index-url https://download.pytorch.org/w
 python -m pip install "Pillow>=11.3,<14" "transformers>=4.55,<5" "safetensors>=0.5"
 ```
 
-在 Windows、Python 3.12、PyTorch 2.16.0 CPU 和 Transformers 4.57.6 下，用下列 LAION 权重做过离线小样。分别查询四种颜色的英文短句，对应色块图片都排在第一。这只验证了从编码、索引到查找的流程，不能据此推断其他图库或中文语义的命中率。
+### 先用九张小图确认查询语言
 
-**模型由使用者自行准备和授权。** `model_path` 指向已完整落盘、可信的 Transformers `CLIPModel` 目录。程序不接收下载地址，不自动补文件，不执行模型仓库的自定义代码。加载时指定 `local_files_only=True`、`token=False`，只用单文件 Safetensors。选择普通本机目录，不用网络共享、链接、云占位文件或指向其他模型的适配器。
+在 Windows、Python 3.12、PyTorch 2.16.0 CPU 和 Transformers 4.57.6 下，用三种颜色和三种形状的组合做了离线测试。每张图片只用数字命名，直接按文本向量查找。例：「白底蓝色三角形」与「a blue triangle on a white background」。下面记录目标排在第一位的题数。
 
-- `config.json` 的 `model_type` 为 `clip`，权重名为 `model.safetensors`。不支持 `.bin`、分片权重、`open_clip_model.safetensors` 或单独的视觉模型。
-- 图像配置为 `preprocessor_config.json`，较新版本也可读带 `image_processor` 的 `processor_config.json`。分词器需 `tokenizer.json` 或成套的 `vocab.json`、`merges.txt`，同时保留模型提供的分词设置和特殊标记文件。
+| 本地模型 | 中文 | 英文 |
+| --- | --- | --- |
+| LAION CLIP ViT-B/32 | 2/9 | 9/9 |
+| Chinese CLIP ViT-B/16 | 9/9 | 9/9 |
+
+这组测试可检查安装和模型对简单描述的反应。它不衡量摄影审美、复杂关系或其他图库的检索质量。换模型时用相同的几张已知图片分别验证。可用 `python -I -B tools/check_clip.py "LOCAL_MODEL"` [复跑](../tools/check_clip.py)，不访问用户图库，不下载模型。
+
+**模型由使用者自行准备和授权。** `model_path` 指向已完整落盘、可信的 Transformers 模型目录。程序不接收下载地址，不自动补文件，不执行模型仓库的自定义代码。加载时指定 `local_files_only=True`、`token=False`，只用单文件 Safetensors。选择普通本机目录，不用网络共享、链接、云占位文件或指向其他模型的适配器。
+
+- 两种模型都用 `--provider clip`。`config.json` 的 `model_type` 为 `clip` 或 `chinese_clip`，权重名为 `model.safetensors`。不支持 `.bin`、分片权重、`open_clip_model.safetensors` 或单独的视觉模型。
+- 图像配置为 `preprocessor_config.json`。普通 CLIP 需 `tokenizer.json` 或成套的 `vocab.json`、`merges.txt`，Chinese CLIP 需 `vocab.txt`。同时保留模型提供的分词设置和特殊标记文件。
 - 研究小样可参考 [LAION 的 ViT-B/32 文件清单](https://huggingface.co/laion/CLIP-ViT-B-32-laion2B-s34B-b79K/tree/1a25a446712ba5ee05982a381eed697ef9b435cf)。选其中的 Transformers 文件，权重约 605 MB，输出 512 维；给运行时和模型预留数 GB 内存。[模型卡](https://huggingface.co/laion/CLIP-ViT-B-32-laion2B-s34B-b79K) 标注 MIT，以英语研究为主，并提示先在固定任务和自己的样本中充分验证。请另核使用范围，勿据此推定适合生产或中文查询。本项目不附权重。
 
-在已获准的本地文件上试一次。把目录替换为自己的路径；示例模型最多接收 77 个标记（含特殊标记），过长会截断。先用简短英文，检查排在前面的图是否真的符合动作和场景。
+- 中文小样用 [OFA-Sys 的模型配置](https://huggingface.co/OFA-Sys/chinese-clip-vit-base-patch16/tree/36e679e65c2a2fead755ae21162091293ad37834)及 [SFconvertbot 转换快照](https://huggingface.co/OFA-Sys/chinese-clip-vit-base-patch16/tree/f4a64596bbcf9a2a94591b74b9dc39b2e4e77e3e)中的 `model.safetensors`（约 753 MB）。后者来自未合并的转换提案，非上游默认分支；使用前请自行核实来源与权利。没有可信权重时保留文字搜索即可。
+
+在已获准的本地文件上试一次。把目录替换为自己的路径；超过模型上限的文字会截断。先用短句，检查排在前面的图是否真的符合动作和场景。
 
 ```python
 from pathlib import Path

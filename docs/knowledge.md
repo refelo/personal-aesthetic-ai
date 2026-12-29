@@ -75,6 +75,18 @@ full = get_record(state, saved["id"], allow_feedback=True)
 
 `display`（给我看）和 `adopt`（这次采用）各自可填 `True`、`False`；没说的省略或填 `None`。两项都没表态就不建反馈。`confirmed=True` 由调用方在用户确认后传入，程序无法核验真实意愿。修改也要重新确认。搜索、排序、星级、浏览和收藏都不会自动生成反馈，反馈也不会改变其他范围的排序。
 
+### 下次找回同一张图时
+
+想让一句反馈和图片一起回来，可以按[反馈示例](../examples/feedback.json)另写一份真实记录。确认原话、用途、保存位置和具体图片都正确后，先预览关联，再保存。命令行会核对图片的完整 ID。以后的 `get` 默认不带出历史取舍，用户要求复看时才加最后一行的选项。
+
+```sh
+python -I -B run.py --project "PROJECT" record save "FEEDBACK.json" --asset-id "ASSET_ID" --confirmed
+python -I -B run.py --project "PROJECT" record save "FEEDBACK.json" --asset-id "ASSET_ID" --confirmed --apply
+python -I -B run.py --project "PROJECT" get "ASSET_ID" --allow-feedback
+```
+
+MCP 的 `get_image` 对应 `allow_feedback: true`。一次最多给八条摘要；要核原话可用 `record get "记录ID" --allow-feedback`。图像版本变化后，旧反馈不会跟着同名新图出现。不要把在某种尺寸下不适用推成整张图都不喜欢。
+
 ## 接口约定
 
 - `find` 默认查 `method`、`guide`、`project`、`note`。只有明确列出 `feedback` 才查反馈，按 ID 读反馈另需 `allow_feedback=True`。自建 `opinion` 需要用户同意后传 `allow_opinions=True` 才能搜到或按 ID 读取。开启一个选项不会顺带打开另一个。安装时未回答，调用方须保持观点关闭。

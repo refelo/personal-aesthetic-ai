@@ -20,7 +20,7 @@ https://github.com/refelo/personal-aesthetic-ai
 只在当前项目安装主 Skill，检查能否加载。需要从图库找图时再接工具。
 ```
 
-**一张图就能开始。** 在网页聊天里，可以直接把 [Skill 的正文](skills/personal-aesthetic-ai/SKILL.md) 和图片发给能看图的模型。使用本地检索需要能访问你电脑上指定文件的助手。
+**只装主 Skill 就能用自己的图片练习，不会自动接入图库。** 在网页聊天里，可以直接把 [Skill 的正文](skills/personal-aesthetic-ai/SKILL.md) 和图片发给能看图的模型。要找电脑里的旧图，再让有本机权限的助手接入检索工具。
 
 ## 仓库里有什么
 
@@ -37,8 +37,8 @@ https://github.com/refelo/personal-aesthetic-ai
 
 | 功能 | 支持范围 |
 | --- | --- |
-| [找回收藏](docs/sources.md) | 普通文件夹、Eagle、Billfish。Billfish 为实验性只读适配，使用关闭客户端后复制的本地库 |
-| [按画面找图](docs/similarity.md) | 离线配色与构图相似度、本机 CLIP 图文检索、可选的 Voyage 在线向量 |
+| [找回收藏](docs/sources.md) | 普通目录按文件名、相对路径和项目备注找图；Eagle 和 Billfish 还能查图库标签和备注。Billfish 为实验性只读适配，使用关闭客户端后复制的本地库 |
+| [按画面找图](docs/similarity.md) | 离线配色与构图相似度、本机 CLIP 或 Chinese CLIP 图文检索、可选的 Voyage 在线向量 |
 | [预览与图册](docs/gallery.md) | 编号联系表、按 ID 核对原图、可带到现场的离线图册 |
 | [图片备注](docs/notes.md) | 分开保存你的原话与助手的观察。Eagle 可经单独确认追加备注 |
 | [项目经验](docs/knowledge.md) | 检索方法卡、获准的 Markdown 文档和明确保存的选图反馈 |

@@ -156,6 +156,13 @@ def validate_record(record: dict) -> dict:
         if record.get("confirmed") is not True:
             raise ValueError("保存反馈须由用户确认")
         row["confirmed"] = True
+        if "asset_id" in record:
+            from .catalog import IMAGE_ID
+
+            asset_id = _text(record["asset_id"])
+            if not IMAGE_ID.fullmatch(asset_id):
+                raise ValueError("关联图片需要完整 asset_id")
+            row["asset_id"] = asset_id
         for key in ("display", "adopt"):
             value = record.get(key)
             if value is not None and type(value) is not bool:
@@ -191,6 +198,8 @@ def save_record(state: Path, record: dict, *, expected: str | None = None) -> di
             raise ValueError("版本冲突，请重新读取后再修改")
         if previous and previous["scope"] != row["scope"]:
             raise ValueError("不能改变已有记录的范围")
+        if previous and previous.get("asset_id") != row.get("asset_id"):
+            raise ValueError("不能将已有反馈转给另一张图，请另存新记录")
         return _put(db, row)
 
 
@@ -427,6 +436,24 @@ def get_record(
         if row["id"] == rid:
             return row
     raise ValueError("找不到该记录，或不在启用范围内")
+
+
+def feedback_for(state: Path, asset_id: str, *, limit: int = 8) -> dict:
+    """Only for explicit requests, after resolving the current image identity."""
+    matches = []
+    for row in _records(state, {"feedback"}, None):
+        if row.get("asset_id") != asset_id or row.get("confirmed") is not True:
+            continue
+        if len(matches) == limit:
+            return {"items": matches, "more": True}
+        matches.append(
+            {
+                key: row.get(key)
+                for key in ("id", "project", "title", "purpose", "conditions", "display", "adopt")
+            }
+            | {"excerpt": row["body"][:240]}
+        )
+    return {"items": matches, "more": False}
 
 
 def _normalize(text):

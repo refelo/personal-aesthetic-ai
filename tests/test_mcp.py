@@ -141,6 +141,20 @@ class StdioTests(unittest.IsolatedAsyncioTestCase):
         full = await self.invoke("get_image", {"asset_id": ref}, image=True)
         self.assertEqual(full["path"], "窗边 02.jpg")
         self.assertGreater(self.pixels.getpixel((40, 30))[2], 230)
+        await self.rejected("get_image", {})
+        await self.rejected("get_image", {"asset_id": ref, "asset_ids": [ref]})
+        first = found["results"][0]["asset_id"]
+        batch = await self.client.call_tool("get_image", {"asset_ids": [ref, "missing", first]})
+        self.assertFalse(batch.isError)
+        self.assertEqual(
+            [p.type for p in batch.content], ["text", "text", "image", "text", "image"]
+        )
+        self.assertIn(ref, batch.content[1].text)
+        self.assertIn(first, batch.content[3].text)
+        self.assertEqual(batch.structuredContent["errors"][0]["position"], 2)
+        self.assertEqual([r["position"] for r in batch.structuredContent["results"]], [1, 3])
+        with Image.open(io.BytesIO(base64.b64decode(batch.content[2].data))) as a:
+            self.assertGreater(a.getpixel((40, 30))[2], 230)
         plan = {"sections": [{"items": [{"asset_id": ref, "caption": "雨窗"}]}]}
         await self.rejected("export_gallery", {"folder": "../outside", "plan": plan})
         exported = await self.invoke("export_gallery", {"folder": "test", "plan": plan})

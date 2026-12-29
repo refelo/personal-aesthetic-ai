@@ -149,23 +149,33 @@ def _clip_files(model_path):
             "special_tokens_map.json",
             "added_tokens.json",
             "vocab.json",
+            "vocab.txt",
             "merges.txt",
             "model.safetensors",
         )
         if _local_file(folder / name)
     ]
-    if (
-        not {"config.json", "model.safetensors"} <= set(files)
-        or not {"preprocessor_config.json", "processor_config.json"}.intersection(files)
-        or not ("tokenizer.json" in files or {"vocab.json", "merges.txt"} <= set(files))
-    ):
+    if not {"config.json", "model.safetensors"} <= set(files) or not {
+        "preprocessor_config.json",
+        "processor_config.json",
+    }.intersection(files):
         raise ValueError
     # Keep the files read by Transformers identical to the ones fingerprinted here.
     for name in ("config.json", "tokenizer_config.json"):
         if name in files:
             config = json.loads((folder / name).read_bytes())
-            if name == "config.json" and config.get("model_type") != "clip":
-                raise ValueError
+            if name == "config.json":
+                kind = config.get("model_type")
+                if kind == "clip":
+                    if "tokenizer.json" not in files and not {"vocab.json", "merges.txt"} <= set(
+                        files
+                    ):
+                        raise ValueError
+                elif kind == "chinese_clip":
+                    if "vocab.txt" not in files:
+                        raise ValueError
+                else:
+                    raise ValueError
             if any(
                 config.get(k)
                 for k in (
@@ -198,20 +208,28 @@ class _Clip:
             raise ValueError("请指定完整的本地 CLIP 实体目录，含单文件 model.safetensors") from None
         try:
             import torch
-            from transformers import CLIPModel, __version__
+            from transformers import __version__
 
-            try:
-                from transformers import CLIPImageProcessorPil as Processor
-                from transformers import CLIPTokenizer as Tokenizer
-            except ImportError:
-                from transformers import CLIPImageProcessor as Processor
-                from transformers import CLIPTokenizerFast as Tokenizer
+            kind = json.loads((folder / "config.json").read_bytes())["model_type"]
+            if kind == "chinese_clip":
+                from transformers import BertTokenizerFast as Tokenizer
+                from transformers import ChineseCLIPImageProcessor as Processor
+                from transformers import ChineseCLIPModel as Model
+            else:
+                from transformers import CLIPModel as Model
+
+                try:
+                    from transformers import CLIPImageProcessorPil as Processor
+                    from transformers import CLIPTokenizer as Tokenizer
+                except ImportError:
+                    from transformers import CLIPImageProcessor as Processor
+                    from transformers import CLIPTokenizerFast as Tokenizer
 
             self.torch = torch
             local = dict(local_files_only=True, token=False)
             self.processor = Processor.from_pretrained(folder, **local)
             self.tokenizer = Tokenizer.from_pretrained(folder, trust_remote_code=False, **local)
-            model, info = CLIPModel.from_pretrained(
+            model, info = Model.from_pretrained(
                 folder,
                 use_safetensors=True,
                 output_loading_info=True,
@@ -227,7 +245,8 @@ class _Clip:
             raise ValueError(
                 "无法加载本地 CLIP，请检查模型、torch、transformers 和 Pillow"
             ) from None
-        self.identity = f"clip:transformers-{__version__}-cpu:v1:{fingerprint}"
+        self.kind = kind
+        self.identity = f"{kind}:transformers-{__version__}-cpu:v1:{fingerprint}"
 
     def _encode(self, value, text):
         try:
@@ -239,10 +258,21 @@ class _Clip:
                         truncation=True,
                         max_length=self.model.config.text_config.max_position_embeddings,
                     )
-                    output = self.model.get_text_features(
-                        input_ids=batch["input_ids"],
-                        attention_mask=batch.get("attention_mask"),
-                    )
+                    if self.kind == "chinese_clip":
+                        # The Chinese CLIP tower has no pooling layer. Use the
+                        # projected CLS token, as in the paired forward pass.
+                        hidden = self.model.text_model(
+                            input_ids=batch["input_ids"],
+                            attention_mask=batch.get("attention_mask"),
+                            token_type_ids=batch.get("token_type_ids"),
+                            return_dict=True,
+                        ).last_hidden_state
+                        output = self.model.text_projection(hidden[:, 0, :])
+                    else:
+                        output = self.model.get_text_features(
+                            input_ids=batch["input_ids"],
+                            attention_mask=batch.get("attention_mask"),
+                        )
                 else:
                     batch = self.processor(images=value, return_tensors="pt")
                     output = self.model.get_image_features(pixel_values=batch["pixel_values"])

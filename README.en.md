@@ -14,7 +14,7 @@ Read the README and AGENTS.md. Tell me what would help with this project.
 Try it with the images I provide first. Ask before installing anything.
 ```
 
-For a lasting setup, ask it to install just the main Skill in the current project and verify discovery. In a web chat, paste the [Skill text](skills/personal-aesthetic-ai/SKILL.md) alongside an image. No library, Python or extra account is required to try the method. Local search needs an agent with authorized access to your files.
+For a lasting setup, ask it to install just the main Skill in the current project and verify discovery. In a web chat, paste the [Skill text](skills/personal-aesthetic-ai/SKILL.md) alongside an image. No library, Python or extra account is required to try the method. Installing a Skill does not connect a library. Local search needs an agent with authorized access to your files.
 
 ## What's included
 
@@ -22,8 +22,8 @@ Four independent Markdown Skills: [creative decisions](skills/personal-aesthetic
 
 Optional, project-local tools:
 
-- Search a [folder, Eagle or Billfish](docs/sources.md) by text. Billfish support is experimental and requires a static local copy with the originals.
-- Find [similar images](docs/similarity.md) by palette and layout, use a local CLIP model for semantic search or explicitly opt into Voyage.
+- Search a [folder, Eagle or Billfish](docs/sources.md) by text. Folder search uses filenames, relative paths and project notes. Eagle and Billfish also support library tags and annotations. Billfish support is experimental and requires a static local copy with the originals.
+- Find [similar images](docs/similarity.md) by palette and layout, use a local CLIP or Chinese CLIP model for semantic search, or explicitly opt into Voyage.
 - Inspect numbered contact sheets, return to an image by content-bound ID and export an [offline gallery](docs/gallery.md).
 - Keep your own words separate from [agent observations](docs/notes.md). Search [method cards, project notes and confirmed feedback](docs/knowledge.md).
 - Find [video annotations](docs/moments.md) by time, distinguish source and recording clocks, and optionally retrieve an exact frame. Compare [Lightroom exports](docs/lightroom.md) and inspect supported XMP fields.

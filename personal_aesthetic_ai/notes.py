@@ -60,8 +60,7 @@ def _check_text(text: str) -> None:
         raise ValueError("请缩短备注")
 
 
-def _path(state: Path, asset_id: str) -> Path:
-    _check_id(asset_id)
+def _note_folder(state: Path) -> Path:
     if (
         ".." in state.parts
         or str(state).startswith(("\\", "//"))
@@ -85,7 +84,12 @@ def _path(state: Path, asset_id: str) -> Path:
             check_node(parent, directory=True)
         except FileNotFoundError:
             break
-    return folder / (_digest(asset_id) + ".json")
+    return folder
+
+
+def _path(state: Path, asset_id: str) -> Path:
+    _check_id(asset_id)
+    return _note_folder(state) / (_digest(asset_id) + ".json")
 
 
 def _read_file(path: Path, *, device: int | None = None) -> bytes:
@@ -111,12 +115,8 @@ def _read_file(path: Path, *, device: int | None = None) -> bytes:
     return raw
 
 
-def load_note(state: Path, asset_id: str) -> dict:
-    path = _path(state, asset_id)
-    try:
-        raw = _read_file(path)
-    except FileNotFoundError:
-        return {}
+def _read_note(path: Path, asset_id: str | None = None) -> dict:
+    raw = _read_file(path)
     data = _decode(raw)
     if (
         tuple(data) != _FIELDS
@@ -125,12 +125,26 @@ def load_note(state: Path, asset_id: str) -> dict:
         or _encode(data) != raw
     ):
         raise ValueError("备注文件格式已变，请保留手改内容并核查")
+    if asset_id is None:
+        # A scan knows the filename first; never reopen a path supplied by JSON.
+        asset_id = data["asset_id"]
+        _check_id(asset_id)
+        if path.name != _digest(asset_id) + ".json":
+            raise ValueError("备注文件名与素材身份不符")
     if (
         data["asset_id"] != asset_id
         or _digest({key: data[key] for key in _FIELDS[:-1]}) != data["revision"]
     ):
         raise ValueError("备注身份或版本异常")
     return data
+
+
+def load_note(state: Path, asset_id: str) -> dict:
+    path = _path(state, asset_id)
+    try:
+        return _read_note(path, asset_id)
+    except FileNotFoundError:
+        return {}
 
 
 def save_note(

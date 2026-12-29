@@ -7,15 +7,26 @@ import json
 import os
 import re
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
 from .models import Asset, Source
-from .notes import load_note
-from .project import Project, check_node, json_file, local_path
+from .notes import _note_folder, _read_note, load_note
+from .project import Project, local_path
 from .sources import read_asset, scan, validate_source
 
 IMAGE_ID = re.compile(r"img:([a-zA-Z0-9_-]{1,48}):[a-f0-9]{24}:[a-f0-9]{64}")
+
+
+def _note_reads(items, read, *, workers):
+    """Overlap filesystem checks but keep order and bound outstanding work on 3.11."""
+    if len(items) < 32:
+        yield from map(read, items)
+        return
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        for i in range(0, len(items), 128):
+            yield from pool.map(read, items[i : i + 128])
 
 
 def locator(asset: Asset) -> str:
@@ -123,31 +134,48 @@ class Catalog:
         return entries
 
     def _sidecars(self) -> dict[str, list[dict]]:
-        """Notes are few in a typical library. Never hash every image to find them."""
+        """Read each note once; never hash the image library to discover notes."""
+        self.project.verify()
         if self._notes is not None:
             return self._notes
+        state = self.project.state
+        folder = _note_folder(state)
+        names = [
+            p.name for p in folder.glob("*.json") if re.fullmatch(r"[0-9a-f]{64}\.json", p.name)
+        ]
+
+        def read(name):
+            try:
+                # Recheck every ancestor before each open, even in a large scan.
+                return _read_note(_note_folder(state) / name)
+            except (OSError, ValueError):
+                return None
+
         by_key = defaultdict(list)
-        folder = self.project.state / "notes"
-        if os.path.lexists(folder):
-            check_node(folder, directory=True)
-            for path in folder.glob("*.json"):
-                if not re.fullmatch(r"[0-9a-f]{64}\.json", path.name):
-                    continue
-                try:
-                    asset_id = json_file(path)["asset_id"]
-                    match = IMAGE_ID.fullmatch(asset_id)
-                    if match and match[1] in self.sources:
-                        item = load_note(self.project.state, asset_id)
-                        if item:
-                            by_key[asset_id.rsplit(":", 1)[0]].append(item)
-                except (OSError, ValueError, TypeError, KeyError):
-                    self.warnings.append("跳过一条损坏或身份不符的本地备注")
+        for item in _note_reads(names, read, workers=4):
+            if item is None:
+                self.warnings.append("跳过一条损坏或身份不符的本地备注")
+                continue
+            asset_id = item["asset_id"]
+            match = IMAGE_ID.fullmatch(asset_id)
+            if match and match[1] in self.sources:
+                by_key[asset_id.rsplit(":", 1)[0]].append(item)
         self._notes = by_key
         return by_key
 
-    def documents(self, entries: dict[str, Asset], *, matches_note=None) -> dict[str, str]:
-        data = {}
+    def _confirm_sources(self, entries: dict[str, Asset]) -> None:
+        """A second query can reuse the scan, never a withdrawn permission."""
+        for source in dict.fromkeys(asset.source for asset in entries.values()):
+            if self.sources.get(source.name) != source:
+                raise ValueError("来源未登记或不在本次范围")
+            self.project.confirm(source)
+
+    def _document_parts(self, entries: dict[str, Asset], matches_note):
+        """Keep possible versions separate until the original bytes select one."""
+        if not entries:
+            return
         notes = self._sidecars()
+        self._confirm_sources(entries)
         for key, asset in entries.items():
             fields = [
                 asset.title,
@@ -158,21 +186,46 @@ class Catalog:
                 *asset.folders,
                 *asset.comments,
             ]
-            versions = notes.get(key, ())
-            # Never let notes on replaced files affect exclusions, document
-            # frequency or ranks. Skip byte reads for wholly unrelated notes.
-            if versions and (
-                matches_note is None
-                or any(matches_note(v["user"] + "\n" + v["agent"]) for v in versions)
+            versions = {v["asset_id"]: v["user"] + "\n" + v["agent"] for v in notes.get(key, ())}
+            if (
+                versions
+                and matches_note is not None
+                and not any(map(matches_note, versions.values()))
             ):
-                try:
-                    current = identify(key, read_asset(asset))
-                except (OSError, ValueError):
-                    continue
-                for item in versions:
-                    if item["asset_id"] == current:
-                        fields.extend((item["user"], item["agent"]))
-            data[key] = "\n".join(fields)
+                versions = {}
+            yield key, "\n".join(fields), versions
+
+    def documents(self, entries: dict[str, Asset], *, matches_note=None) -> dict[str, str]:
+        return self._documents(entries, matches_note, verified=None)
+
+    def _documents(self, entries, matches_note, verified):
+        """Only local text search reuses the verified IDs, within one query."""
+        data = {}
+        pending = []
+        for key, text, versions in self._document_parts(entries, matches_note):
+            data[key] = text
+            if versions:
+                pending.append((key, versions))
+
+        def read(item):
+            key, versions = item
+            try:
+                current = identify(key, read_asset(entries[key]))
+            except (OSError, ValueError):
+                return key, None, None
+            return key, current, versions.get(current)
+
+        # Originals can be large. Keep at most two in flight; never retain pixels.
+        for key, current, note in _note_reads(pending, read, workers=2):
+            if current is None:
+                del data[key]
+                continue
+            if verified is not None:
+                verified[key] = current
+            if note is not None:
+                data[key] += "\n" + note
+        if pending:
+            self._confirm_sources(entries)
         return data
 
     def resolve(self, asset_id: str, *, preview: bool = False) -> tuple[Asset, bytes]:
@@ -210,7 +263,9 @@ class Catalog:
             raise ValueError("limit 应为 1–100")
         notes = self._sidecars()
         rows = []
-        for key, asset in self.collect().items():
+        entries = self.collect()
+        self._confirm_sources(entries)
+        for key, asset in entries.items():
             try:
                 asset_id = identify(key, read_asset(asset))
             except (OSError, ValueError):

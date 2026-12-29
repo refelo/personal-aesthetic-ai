@@ -77,6 +77,7 @@ def _commands():
     p = cmds.add_parser("get", help="按 ID 重取一张图的完整信息")
     p.add_argument("asset_id")
     p.add_argument("--preview", type=Path, help="预览保存到新 .jpg 文件")
+    p.add_argument("--allow-feedback", action="store_true", help="另查同一张图片已确认的取舍")
     p = cmds.add_parser("index", help="为一个来源增量建立本地向量索引")
     p.add_argument("name")
     p.add_argument("--limit", type=int, help="最多新编码几张")
@@ -117,6 +118,7 @@ def _commands():
     p.add_argument("file", type=Path)
     p.add_argument("--expected")
     p.add_argument("--confirmed", action="store_true", help="已得到创作者对反馈和保存位置的确认")
+    p.add_argument("--asset-id", help="只把反馈关联到本次确认的完整图片 ID")
     p.add_argument("--apply", action="store_true")
     p = sub.add_parser("link")
     p.add_argument("file", type=Path)
@@ -182,12 +184,20 @@ def _record(project: Project, args):
     record = _input(args.file)
     if record.get("scope") == "opinion" and not project.opinions():
         raise ValueError("本项目未启用作者观点")
+    if "asset_id" in record and args.asset_id != record["asset_id"]:
+        raise ValueError("请用 --asset-id 明确核对此次要关联的图片")
+    if args.asset_id is not None:
+        if record.get("scope") != "feedback":
+            raise ValueError("--asset-id 仅用于明确的图片反馈")
+        record["asset_id"] = args.asset_id
     if record.get("scope") == "feedback":
         if args.apply and not args.confirmed:
             raise ValueError("需要创作者确认后传入 --confirmed")
         if args.confirmed:
             record["confirmed"] = True
     validated = knowledge.validate_record(record)
+    if args.asset_id is not None:
+        Catalog(project).resolve(args.asset_id)
     if not args.apply:
         return {"applied": False, "record": validated}
     return knowledge.save_record(project.ensure_state(), record, expected=args.expected)
@@ -299,6 +309,8 @@ def dispatch(args):
     if args.cmd == "get":
         catalog = Catalog(project)
         result = catalog.get(args.asset_id)
+        if args.allow_feedback:
+            result["feedback"] = knowledge.feedback_for(project.state, args.asset_id)
         if args.preview:
             data = preview.image_bytes(catalog.preview(args.asset_id))
             result["preview_file"] = preview.save_preview(project, args.preview, data)

@@ -11,6 +11,8 @@ python -B -m unittest discover -s tests -t .
 
 下载 ZIP 时没有 Git 索引，校验时省略 `--tracked`。`tools/verify.py` 检查已登记文件、仓内链接、版本和 `skills/index.json`，只能证明内容一致。安装前仍要确认下载来源和版本。
 
+另有手动触发的 [Client discovery](.github/workflows/clients.yml) 工作流。构建阶段下载并核对指定版本的 Linux 客户端。在没有网络和宿主目录挂载的临时容器里，分别安装四个 Skill，检查 Codex 与 OpenCode 能否发现它们、完成 MCP 握手并取到默认工具清单。只记录工具名和协议步骤，不发送模型提示。通过此项也不能替代实际对话和图片展示验收。
+
 ## 修改方式
 
 1. 用临时目录、合成图片、临时 SQLite 和模拟响应复现问题，禁止测试访问真实用户图库和付费服务。不要提交本机路径、个人偏好、运行记录、实际图片或模型权重。

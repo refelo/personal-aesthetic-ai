@@ -1,0 +1,19 @@
+name: Client discovery
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  clients:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build a disposable environment with verified CLI packages
+        run: docker build -t reference-clients -f .github/clients.Dockerfile .
+      - name: Discover project Skills and MCP tools offline
+        run: |
+          docker run --rm --network none --read-only --tmpfs /tmp:exec,mode=1777,size=1g \
+            --cap-drop ALL --security-opt no-new-privileges reference-clients

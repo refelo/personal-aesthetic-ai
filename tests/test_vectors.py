@@ -176,6 +176,43 @@ class ClipTests(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         enc.text("red")
 
+    def test_chinese_clip_needs_its_own_tokenizer_and_index(self):
+        classic = vectors._clip_files(".")[1]
+        self.files["config.json"] = b'{"model_type":"chinese_clip"}'
+        del self.files["tokenizer.json"]
+        with self.assertRaises(ValueError):
+            vectors._clip_files(".")
+        self.files["vocab.txt"] = b"[PAD]\n[UNK]\n"
+        original = vectors._clip_files(".")[1]
+        self.assertNotEqual(classic, original)
+        self.files["vocab.txt"] += b"[CLS]\n"
+        self.assertNotEqual(original, vectors._clip_files(".")[1])
+        model = MagicMock()
+        model.to.return_value.eval.return_value = model
+        model.config.projection_dim = 2
+        model.config.text_config.max_position_embeddings = 512
+        tensor = MagicMock(spec=["float"])
+        tensor.float.return_value.tolist.return_value = [[3, 4]]
+        model.get_text_features.side_effect = AssertionError("no pooling layer")
+        model.text_projection.return_value = tensor
+        transformers = SimpleNamespace(
+            ChineseCLIPModel=MagicMock(),
+            ChineseCLIPImageProcessor=MagicMock(),
+            BertTokenizerFast=MagicMock(),
+            __version__="4.57.6",
+        )
+        transformers.ChineseCLIPModel.from_pretrained.return_value = (model, {})
+        with patch.dict("sys.modules", torch=MagicMock(), transformers=transformers):
+            enc = vectors.make_encoder("clip", model_path=".")
+            self.assertIn("chinese_clip", enc.identity)
+            self.assertEqual(enc.text("窗外的蓝色雨伞"), [0.6, 0.8])
+            model.text_projection.assert_called_once_with(
+                model.text_model.return_value.last_hidden_state[:, 0, :]
+            )
+            kw = transformers.ChineseCLIPModel.from_pretrained.call_args.kwargs
+            self.assertTrue(kw["local_files_only"] and kw["use_safetensors"])
+            self.assertFalse(kw["token"])
+
 
 class LocalPathTests(unittest.TestCase):
     def test_skip_links_and_cloud_files(self):

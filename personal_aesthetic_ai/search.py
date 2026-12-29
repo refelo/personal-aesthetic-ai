@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import heapq
 import math
 from pathlib import Path
 import unicodedata
@@ -72,6 +73,37 @@ def _lexical(terms: Terms, docs: dict[str, str]) -> list[str]:
         if count:
             scores[key] = count, phrase in text, score
     return sorted(scores, key=scores.get, reverse=True)
+
+
+def _single_word_docs(catalog, entries, terms, verify, excluded, limit):
+    """For one literal word every hit has the same IDF and phrase bonus.
+
+    Only the hit count orders matches, with ties kept in scan order. Once enough
+    earlier originals are verified, even the best possible note on a later file
+    may be unable to displace them. Never use an unverified hit to set this bound.
+    """
+    word = terms.include[0]
+    best = []
+    docs = {}
+    for key, base, versions in catalog._document_parts(entries, terms.relevant):
+        text = fold(base)
+        if versions:
+            if len(best) == limit:
+                upper = text.count(word) + max(fold(v).count(word) for v in versions.values())
+                if upper <= best[0]:
+                    continue
+            current = verify(key)
+            if not current or current in excluded:
+                continue
+            if current in versions:
+                text += "\n" + fold(versions[current])
+            if hits := text.count(word):
+                if len(best) < limit:
+                    heapq.heappush(best, hits)
+                else:
+                    heapq.heappushpop(best, hits)
+        docs[key] = text
+    return docs
 
 
 def _fuse(rankings: list[list[str]]) -> list[str]:
@@ -222,14 +254,6 @@ class Search:
             for k, a in entries.items()
             if not required_tags or required_tags.issubset(map(fold, a.tags))
         }
-        texts = self.catalog.documents(scoped, matches_note=terms.relevant)
-        docs = {k: text for k, v in texts.items() if not terms.blocked(text := fold(v))}
-        lexical = (
-            _lexical(terms, docs)
-            if route != "vector" and (terms.include or not (refs or image))
-            else []
-        )
-        warnings = self.catalog.warnings.copy()
         verified = {}
 
         def verify(key):
@@ -240,6 +264,26 @@ class Search:
                     verified[key] = None
             return verified[key]
 
+        if (
+            route == "metadata"
+            and len(terms.include) == 1
+            and "|" not in terms.include[0]
+            and not terms.exclude
+        ):
+            docs = _single_word_docs(self.catalog, scoped, terms, verify, excluded, limit)
+            if verified:
+                self.catalog._confirm_sources(scoped)
+        else:
+            texts = self.catalog._documents(
+                scoped, terms.relevant, verified=verified if route == "metadata" else None
+            )
+            docs = {k: text for k, v in texts.items() if not terms.blocked(text := fold(v))}
+        lexical = (
+            _lexical(terms, docs)
+            if route != "vector" and (terms.include or not (refs or image))
+            else []
+        )
+        warnings = self.catalog.warnings.copy()
         scores, expected = [], {}
         if route != "metadata":
             provider = provider or "visual"

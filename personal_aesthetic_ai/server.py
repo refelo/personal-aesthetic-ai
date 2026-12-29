@@ -66,10 +66,14 @@ def tool_specs(*, gallery: bool = False) -> list[dict]:
     )
     add(
         "get_image",
-        "按上一轮的完整 asset_id 重取当前备注及图片。preview=false 只查文字。"
-        "文件被替换时停止，不用另一张代替。",
-        {"asset_id": TEXT, "preview": BOOL},
-        ["asset_id"],
+        "按上一轮的完整 asset_id 重取当前备注及图片，或用 asset_ids 一次核对最多 6 张。preview=false 只查文字。"
+        "仅在要求回顾本人取舍时用 allow_feedback=true。文件被替换时停止。",
+        {
+            "asset_id": TEXT,
+            "asset_ids": {**LIST, "maxItems": 6, "uniqueItems": True},
+            "preview": BOOL,
+            "allow_feedback": BOOL,
+        },
     )
     add(
         "find",
@@ -134,7 +138,7 @@ class Tools:
         self.allow_frames = allow_frames
         self.clip_model = clip_model
 
-    def call(self, name: str, params: dict) -> tuple[dict, bytes | None]:
+    def call(self, name: str, params: dict) -> tuple[dict, bytes | list[tuple[str, bytes]] | None]:
         project = self.project
         project.verify()
         args = params.copy()
@@ -168,11 +172,37 @@ class Tools:
             )
         if name == "get_image":
             catalog = Catalog(project)
-            key = args["asset_id"]
-            data = catalog.get(key)
-            return data, preview.image_bytes(catalog.preview(key)) if args.get(
-                "preview", True
-            ) else None
+            if ("asset_id" in args) == ("asset_ids" in args):
+                raise ValueError("请提供 asset_id 或 asset_ids 其中之一")
+
+            def read_one(key):
+                data = catalog.get(key)
+                if args.get("allow_feedback") is True:
+                    data["feedback"] = knowledge.feedback_for(project.state, key)
+                photo = (
+                    preview.image_bytes(catalog.preview(key)) if args.get("preview", True) else None
+                )
+                return data, photo
+
+            if "asset_id" in args:
+                return read_one(args["asset_id"])
+            rows, errors, photos = [], [], []
+            for position, key in enumerate(args["asset_ids"], 1):
+                try:
+                    row, photo = read_one(key)
+                except (OSError, ValueError):
+                    errors.append(
+                        {
+                            "position": position,
+                            "asset_id": key,
+                            "error": "无法核对或没有预览许可，请单独检查。",
+                        }
+                    )
+                    continue
+                rows.append({**row, "position": position})
+                if photo:
+                    photos.append((f"本次取图 {position} · {key}", photo))
+            return {"results": rows, "errors": errors}, photos
         if name == "find":
             return service.discover(project, **args), None
         if name == "get_record":
@@ -227,12 +257,16 @@ async def serve(tools: Tools) -> None:
         async with lock:
             data, picture = await asyncio.to_thread(tools.call, name, arguments)
         parts = [types.TextContent(type="text", text=json.dumps(data, ensure_ascii=False))]
-        if picture is not None:
+        if isinstance(picture, bytes):
+            picture = [("", picture)]
+        for caption, raw in picture or []:
+            if caption:
+                parts.append(types.TextContent(type="text", text=caption))
             parts.append(
                 types.ImageContent(
                     type="image",
                     mimeType="image/jpeg",
-                    data=base64.b64encode(picture).decode("ascii"),
+                    data=base64.b64encode(raw).decode("ascii"),
                 )
             )
         return types.CallToolResult(content=parts, structuredContent=data)

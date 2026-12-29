@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import sqlite3
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -67,6 +68,67 @@ class Workflow(unittest.TestCase):
             self.run_cli("search", "车站", fail=True)
             self.assertFalse(self.state.exists())
 
+    def test_same_title_in_three_libraries_round_trips_to_three_distinct_pixels(self):
+        eagle = self.base / "refs.library"
+        item = eagle / "images" / "EXAMPLE.info"
+        billfish = self.base / "local"
+        (billfish / ".bf").mkdir(parents=True)
+        for src, color in [(item, "red"), (billfish, "blue"), (self.refs, "green")]:
+            jpeg(src / "灯.jpg", color)
+        (eagle / "metadata.json").write_bytes(b"{}")
+        (item / "metadata.json").write_text(
+            json.dumps(
+                {"id": "EXAMPLE", "name": "灯", "ext": "jpg", "annotation": "雨夜", "star": 4}
+            ),
+            encoding="utf-8",
+        )
+        db = sqlite3.connect(billfish / ".bf/billfish.db")
+        try:
+            db.executescript("""
+                CREATE TABLE bf_file(id, name, pid, is_hide, is_link);
+                CREATE TABLE bf_folder(id, pid, name, hide, is_recycle);
+                CREATE TABLE bf_recycle(file_id, folder_id);
+                CREATE TABLE bf_material_userdata(file_id, score, note, origin);
+                CREATE TABLE bf_tag_v2(id, pid, name);
+                CREATE TABLE bf_tag_join_file(file_id, tag_id);
+                INSERT INTO bf_file VALUES(1, '灯.jpg', 0, 0, 0);
+                INSERT INTO bf_material_userdata VALUES(1, 0, '街角 雨夜', '');
+            """)
+        finally:
+            db.close()
+
+        def snapshot():
+            return {
+                p: p.read_bytes()
+                for d in (eagle, billfish, self.refs)
+                for p in d.rglob("*")
+                if p.is_file()
+            }
+
+        original = snapshot()
+        self.add("--preview")
+        self.run_cli("source", "add", "e", "eagle", eagle, "--preview")
+        self.run_cli("source", "add", "b", "billfish", billfish, "--preview")
+        rows = self.run_cli("search", "灯", "--sheet", self.base / "three.jpg")["results"]
+        self.assertEqual(len(rows), 3)
+        self.assertEqual(len({r["asset_id"] for r in rows}), 3)
+        self.assertEqual(len(self.run_cli("search", "雨夜")["results"]), 2)
+        for row in rows:
+            preview = self.base / f"{row['source']}.jpg"
+            data = self.run_cli("get", row["asset_id"], "--preview", preview)
+            self.assertEqual(
+                data["context"]["rating"], {"e": 4, "b": 0, "refs": None}[row["source"]]
+            )
+            with Image.open(preview) as im:
+                pixel = im.getpixel((30, 40))
+                self.assertEqual(
+                    pixel.index(max(pixel)), {"e": 0, "b": 2, "refs": 1}[row["source"]]
+                )
+        plan = self.record({"sections": [{"items": [{"asset_id": r["asset_id"]} for r in rows]}]})
+        mapping = self.run_cli("gallery", plan, self.base / "three")["mapping"]
+        self.assertEqual(list(mapping.values()), [r["asset_id"] for r in rows])
+        self.assertEqual(original, snapshot())
+
     def test_no_abbreviated_write_or_online_permissions(self):
         for command in [
             ["eagle-note", "ref", "--text", "look", "--ap", "--co", "digest"],
@@ -81,6 +143,34 @@ class Workflow(unittest.TestCase):
                 self.assertRaises(SystemExit),
             ):
                 cli._commands().parse_args(["--project", str(self.root), *command])
+
+    def test_confirmed_feedback_only_follows_the_original_image_on_request(self):
+        self.add()
+        item = self.run_cli("search", "车站 -人物")["results"][0]
+        ref = item["asset_id"]
+        file = Path(__file__).resolve().parents[1] / "examples/feedback.json"
+        args = ("record", "save", file, "--asset-id", ref)
+        self.run_cli(*args, "--apply", fail=True)
+        draft = self.run_cli(*args, "--confirmed")["record"]
+        saved = self.run_cli(*args, "--confirmed", "--apply")
+        self.assertEqual(saved, draft)
+        self.assertNotIn("feedback", self.run_cli("get", ref))
+        tools = Tools(Project(self.root))
+        fetched, _ = tools.call(
+            "get_image", {"asset_id": ref, "preview": False, "allow_feedback": True}
+        )
+        row = fetched["feedback"]["items"][0]
+        self.assertTrue(row["display"])
+        self.assertFalse(row["adopt"])
+        self.assertEqual(row["id"], saved["id"])
+        self.assertEqual(fetched, self.run_cli("get", ref, "--allow-feedback"))
+        self.run_cli("record", "save", self.record(saved), "--confirmed", "--apply", fail=True)
+        jpeg(self.refs / item["path"], "pink")
+        self.run_cli("get", ref, "--allow-feedback", fail=True)
+        new = self.run_cli("search", "车站 -人物")["results"][0]
+        self.assertFalse(
+            self.run_cli("get", new["asset_id"], "--allow-feedback")["feedback"]["items"]
+        )
 
     def test_empty_string_does_not_grant_a_project_or_folder(self):
         for command in (

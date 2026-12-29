@@ -68,14 +68,14 @@ python -I -B run.py --project "PROJECT" search --source refs --image "REFERENCE.
 | 预览对 Eagle 的单项追加 | `eagle-note "ASSET_ID" --text "观察"`；写回须按[确认流程](notes.md)另行操作 |
 | 登记其他项目的一份获准文档 | `record link "GUIDE.md" --workspace website --scope guide`；只断开用 `record unlink "DOCUMENT_ID"` |
 | 仅查指定项目 | `find "裁切" --workspace website --scope guide`，用 `record get "ID"` 回读完整小节 |
-| 本地方法卡、本人反馈或笔记 | `record save "RECORD.json"` 预览输入，确认后加 `--apply`；反馈另加 `--confirmed`。例见[知识记录](knowledge.md) |
+| 本地方法卡、本人反馈或笔记 | `record save "RECORD.json"` 预览输入，确认后加 `--apply`。已确认的反馈另加 `--confirmed`；要关联到某张图，加 `--asset-id "ASSET_ID"`。示例见[知识记录](knowledge.md) |
 | 视频时间笔记 | `moment save "examples/moment.json" --apply`，再 `find "桥墩" --scope moment` 和 `moment get "ID"` |
 | 读指定 [Hex 圈画](moments.md) | `moment hex "annotation.json"`，不会扫描录屏目录或自动存笔记 |
 | 已获准把准确源时码绑定到本机视频 | 在 `moment save` 时加 `--bind "SOURCE.mp4"`；随后 `moment get "ID" --frame "OUT/frame.jpg"`。取帧需 FFmpeg。导出该帧须使用返回的 `asset_id`，给 `gallery` 加 `--allow-frames` |
 | 检查一份 [Lightroom](lightroom.md) 导出或 XMP | `lightroom analyze "A.jpg"` 或 `lightroom analyze "A.xmp"` |
 | 两份同尺寸的实际导出做交互对比 | `lightroom compare "A.jpg" "B.jpg" "OUT/compare.html"`，只写新文件 |
 
-`find` 默认查方法、已登记的文档、笔记和视频时码。`--scope` 可重复。要看本人明确保存的取舍，单独指定 `--scope feedback`；按 ID 取反馈加 `--allow-feedback`。作者观点只在安装时选择启用才可用。
+`find` 默认查方法、已登记的文档、笔记和视频时码。`--scope` 可重复。要看本人明确保存的取舍，单独指定 `--scope feedback`；按 ID 取反馈加 `--allow-feedback`。也可用 `get "ASSET_ID" --allow-feedback` 回看与当前文件版本关联的取舍。作者观点只在安装时选择启用才可用。
 
 ## 4. 可选 MCP 服务
 
@@ -98,6 +98,8 @@ python -I -B run.py --project "PROJECT" connect --client opencode --apply
 | `find` | `{"query":"裁切","scopes":["method","guide"]}` |
 | `get_record` | `{"record_id":"PK003"}` |
 | `inspect_moment` | `{"moment_id":"返回的笔记ID"}` |
+
+`get_image` 也可传 `asset_ids` 数组，一次核对 1–6 张，不要同时传 `asset_id`。`position` 只代表这次取图的输入顺序，回到原来的展示编号靠完整 ID。个别失败项列在 `errors`，其余图不会补占那个位置。`preview: false` 只看文字。
 
 只在独立授权后给 `serve` 参数追加 `--gallery-root "OUT"` 才提供 `export_gallery`：传 `{"folder":"field","plan":{...}}`，目录名仅用字母、数字、汉字、下划线或短横线。视频静帧预览另需 `--allow-frames`。需要服务端本地 CLIP 文字检索时另加 `--clip-model "LOCAL_MODEL"`。MCP 不提供付费请求、图库写回、登记来源、安装或任意文件读取。
 

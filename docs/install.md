@@ -54,7 +54,24 @@ python -I -B .personal-aesthetic-ai/runtime/run.py --project . connect --client 
 
 ## 更新、卸载与冲突
 
+**卸载保留项目资料及来源授权。** 用户要一起撤销图库访问时，在卸载程序之前用 `status` 查看已登记的来源，逐个核对。下面的 `refs` 替换为实际名称，`codex` 换成原客户端：
+
+```sh
+python -I -B run.py --project "PATH" source preview refs off
+python -I -B run.py --project "PATH" source remove refs
+python -I -B run.py --project "PATH" status
+```
+
+断开来源不删除图库、已有导出、备注或向量。另行登记的文档和视频要分别处理。完成所需撤权及 MCP 断开后，再预览和执行卸载：
+
+```sh
+python -I -B install.py --project "PATH" --client codex --uninstall
+python -I -B install.py --project "PATH" --client codex --uninstall --apply
+python -I -B install.py --project "PATH" --client codex --status
+```
+
+- `--opinions` 只用于安装或更新，不要带入 `--status` 和 `--uninstall`。也要移除受管程序时，在两行 `--uninstall` 命令上都加 `--tools`。安装过多份 Skill 时用 `--skill` 逐项点名。
 - 更新时从新版副本重新预览，沿用原客户端和选项。省略 `--opinions` 保留原选择；要改选择，显式指定新值。
-- 卸载时在原命令加 `--uninstall`，先预览，再加 `--apply`。仅删除记录中选定且未手改的文件。工具由首次安装它的客户端管理，卸载时需再加 `--tools`。项目仍有受管 MCP 连接记录时会先提示断开；只卸载 Skill 不受影响。保留用户文件、空目录、`.personal-aesthetic-ai/install.json` 中的选择及 `.gitignore`。
+- 仅删除记录中选定且未手改的文件。工具由首次安装它的客户端管理。项目仍有受管 MCP 连接记录时会先提示断开；只卸载 Skill 不受影响。保留用户文件、空目录、`.personal-aesthetic-ai/install.json` 中的选择及 `.gitignore`。
 - 首次安装会在 `.personal-aesthetic-ai/` 新建内容为 `*` 的 `.gitignore`。已有规则会保留；若无法确认能排除私有文件，先停下。已被 Git 跟踪的文件需另行检查。
 - 遇到手工资源、修改冲突、项目搬迁、链接或重解析点，不要强制覆盖。请核对实体路径和备份。不要同时运行多个安装器。写入失败或按 Ctrl+C 时会尝试回滚；断电或强制结束后，先用 `--status` 和原命令预览核对残留文件，保留未登记的内容。
