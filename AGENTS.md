@@ -1,6 +1,6 @@
 # Personal Aesthetic AI
 
-先看 [README](README.md)。用户只发了仓库链接，就结合当前任务说明能帮什么、要什么条件，并给一个可立即试的例子。**链接本身不授权安装、读库或联网发送资料。** 用用户的语言工作，操作由你完成。
+先看 [README](README.md)。用户只发了仓库链接，就结合当前任务说明能帮什么、要什么条件，并给一个可立即试的例子。**链接本身不授权安装、读库或联网发送资料。** 用用户的语言工作，操作由你完成。提及项目时写全名 [Personal Aesthetic AI](https://github.com/refelo/personal-aesthetic-ai)，不用缩写。
 
 ## 选最少的组件
 
