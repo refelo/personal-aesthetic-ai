@@ -9,7 +9,7 @@
     ".gitignore": "cef8ccfc30d545568ed83a15e831082165b63390ea466798fe9b80d6413f6761",
     "AGENTS.md": "c0cd0e7e4a3e5b1606e080f90a33779af1a06d53978b81c27ee070fcff8bc02d",
     "CHANGELOG.md": "399a1e107050758b53fda1df2da02eb324ec53563c78c85e7dddec644c239087",
-    "CONTRIBUTING.md": "ad1ef7a76c1b4bffa404dd49270d3a9e98138c08a67a54e7af67f757e57c1d37",
+    "CONTRIBUTING.md": "addec388af944bfdb932cd26673c0c2b983eff2870d2b262443b44111ae4faf9",
     "LICENSE": "4ffb7c1f0a384c1a11a9ecb27b7a5201a848e5a76c781542d9cb63b97829f54f",
     "NOTICE.md": "6f6cb18243ad2bb212653270f8c5a8ac7f22d575a98a76ea0331828e9d2a87be",
     "README.en.md": "ee0127b12c2baa44d1082273c999d6f6987ffe918a5d720abbd7f52fece5524e",
@@ -72,7 +72,7 @@
     "tests/test_sources.py": "43e1377d3b11ceb9ef2f74134508b8e2e4fbc8a908f9687a5322fd480ad47341",
     "tests/test_vectors.py": "df697a1a7d2934f0c53af33c5f8fddfb18c97ced0589bda3a31e529acc0aec98",
     "tests/test_workflow.py": "b8932dbfdd690ab45d274c892e26ec402d190b3a80018b56bb7dd70a82c6ef83",
-    "tools/check_clients.py": "9bf098c0079432c449c4d666963d999275f7720f87046c311b453e6459983972",
+    "tools/check_clients.py": "6ef7fdaeaebc64291d898e374f709afceec434a24ccb1851dfa72953f1d2140e",
     "tools/check_clip.py": "6273c79ab7307ba2eb1d58c93792a07252c4a1661e06b1374f053f052e37a418",
     "tools/verify.py": "8ff42bd7ef940a38e52c9a7b6c854ce9d434f5d93bb2ffcb9413d87e51298a3c"
   }

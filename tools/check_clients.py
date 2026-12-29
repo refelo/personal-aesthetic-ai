@@ -3,6 +3,7 @@
 import base64
 import hashlib
 import http.client
+import http.server
 import json
 import os
 from pathlib import Path
@@ -127,6 +128,7 @@ class Client:
             "initialize",
             "initialized",
             "session/new",
+            "thread/start",
             "skills/list",
             "mcpServerStatus/list",
         )
@@ -155,6 +157,63 @@ class Client:
             self.child.wait()
 
 
+def test_catalog(project, env, descriptions):
+    """Test the published directory layout over local HTTP, without local Skill copies."""
+    files = {
+        "/skills/" + path: (SOURCE / "skills" / path).read_bytes()
+        for path in ["index.json", *(f"{name}/SKILL.md" for name in descriptions)]
+    }
+    requested = set()
+
+    class Catalog(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            path = self.path.partition("?")[0]
+            if path not in files:
+                self.send_error(404)
+                return
+            requested.add(path)
+            self.send_response(200)
+            self.send_header(
+                "Content-Type", "application/json" if path.endswith(".json") else "text/markdown"
+            )
+            self.send_header("Content-Length", str(len(files[path])))
+            self.end_headers()
+            self.wfile.write(files[path])
+
+        def log_message(self, *args):
+            return
+
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Catalog) as server:
+        url = f"http://127.0.0.1:{server.server_port}/skills/"
+        (project / ".opencode").mkdir()
+        (project / ".opencode/opencode.jsonc").write_text(json.dumps({"skills": [url]}))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        rpc = Client("opencode", project, env)
+        try:
+            found = acp_commands(rpc, project)
+            check_descriptions(found, descriptions)
+            assert requested == set(files)
+        finally:
+            rpc.close()
+            server.shutdown()
+            print("HTTP catalog: fetched", len(requested), "of", len(files), flush=True)
+
+
+def acp_commands(rpc, project):
+    rpc.send("initialize", {"protocolVersion": 1, "clientCapabilities": {}})
+    rpc.send("session/new", {"cwd": str(project), "mcpServers": []})
+    deadline = time.monotonic() + 45
+    while not rpc.commands:
+        rpc.next(deadline)
+    return rpc.commands
+
+
+def check_descriptions(found, descriptions):
+    matches = sorted(n for n, desc in descriptions.items() if found.get(n) == desc)
+    print("Skills:", matches, "of", len(descriptions), flush=True)
+    assert len(matches) == 4
+
+
 def test(root, client, mode):
     project, home = root / "studio", root / "home"
     project.mkdir()
@@ -170,14 +229,15 @@ def test(root, client, mode):
         OPENCODE_DISABLE_MODELS_FETCH="1",
     )
     print(f"Test {client} ({mode})", flush=True)
-    subprocess.run([client, "--version"], cwd=project, env=env, check=True)
     if client == "codex":
+        subprocess.run(["git", "init", "-q"], cwd=project, env=env, check=True)
         cfg = home / ".codex"
         cfg.mkdir(exist_ok=True)
         (cfg / "config.toml").write_text(
             f"check_for_update_on_startup = false\n[analytics]\nenabled = false\n"
             f'[projects."{project}"]\ntrust_level = "trusted"\n'
         )
+    subprocess.run([client, "--version"], cwd=project, env=env, check=True)
     core = [sys.executable, "-I", "-B"]
     descriptions = {}
     install = [*core, SOURCE / "install.py", "--project", project, "--client", mode, "--tools"]
@@ -187,6 +247,8 @@ def test(root, client, mode):
         )
         install.extend(["--skill", file.parent.name])
     assert len(descriptions) == 4
+    if mode == "http":
+        return test_catalog(project, env, descriptions)
     subprocess.run(
         [*install, "--apply"], cwd=project, env=env, check=True, stdout=subprocess.DEVNULL
     )
@@ -229,19 +291,24 @@ def test(root, client, mode):
                 for s in row["skills"]
                 if s.get("enabled", True) and Path(s["path"]).is_relative_to(project)
             }
-            servers = rpc.send("mcpServerStatus/list", {"detail": "full"})["data"]
-            names = {s["name"] for s in servers}
-            print("Server listed:", SERVICE in names, flush=True)
-            assert SERVICE in names
+            check_descriptions(found, descriptions)
+            # Without a thread, Codex returns the non-project MCP configuration.
+            # An empty ephemeral thread loads the trusted test project; never start a turn.
+            thread = rpc.send(
+                "thread/start",
+                {"cwd": str(project), "ephemeral": True, "sandbox": "read-only"},
+            )["thread"]
+            servers = rpc.send(
+                "mcpServerStatus/list",
+                {"detail": "full", "threadId": thread["id"], "serverName": SERVICE},
+            )["data"]
+            tools = {
+                t["name"] for s in servers if s["name"] == SERVICE for t in s["tools"].values()
+            }
+            print("Codex project tools:", sorted(tools & EXPECTED), flush=True)
+            assert tools == EXPECTED
         else:
-            rpc.send("initialize", {"protocolVersion": 1, "clientCapabilities": {}})
-            rpc.send("session/new", {"cwd": str(project), "mcpServers": []})
-            deadline = time.monotonic() + 45
-            while not rpc.commands:
-                rpc.next(deadline)
-            found = rpc.commands
-        matches = sorted(n for n, desc in descriptions.items() if found.get(n) == desc)
-        print("Skills:", matches, "of", len(descriptions), flush=True)
+            check_descriptions(acp_commands(rpc, project), descriptions)
         deadline = time.monotonic() + 30
         while True:
             marks = trace.read_text().splitlines() if trace.exists() else []
@@ -249,7 +316,6 @@ def test(root, client, mode):
                 break
             time.sleep(0.25)
         print("MCP:", marks, flush=True)
-        assert len(matches) == 4
         stream = iter(marks)
         assert all(
             mark in stream for mark in ("initialize", "notifications/initialized", "tools/list")
@@ -276,7 +342,12 @@ def main():
         return observe(Path(sys.argv[2]), sys.argv[3:])
     assert sys.argv[1:] == ["--check"]
     failures = []
-    for client, mode in [("codex", "codex"), ("opencode", "opencode"), ("opencode", "shared")]:
+    for client, mode in [
+        ("codex", "codex"),
+        ("opencode", "opencode"),
+        ("opencode", "shared"),
+        ("opencode", "http"),
+    ]:
         try:
             with tempfile.TemporaryDirectory(dir="/tmp") as root:
                 test(Path(root), client, mode)
