@@ -1,0 +1,32 @@
+{
+  "skills": [
+    {
+      "name": "personal-aesthetic-ai",
+      "version": "1b0d2b7b75b739f7",
+      "files": [
+        "SKILL.md"
+      ]
+    },
+    {
+      "name": "photo-review",
+      "version": "0b56cdbe09cc496d",
+      "files": [
+        "SKILL.md"
+      ]
+    },
+    {
+      "name": "reference-selection",
+      "version": "b31c3505e4419c3d",
+      "files": [
+        "SKILL.md"
+      ]
+    },
+    {
+      "name": "shoot-planning",
+      "version": "3e4bea6e57d9ebe9",
+      "files": [
+        "SKILL.md"
+      ]
+    }
+  ]
+}

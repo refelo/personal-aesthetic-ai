@@ -1,0 +1,3 @@
+"""Project-local visual references for AI assistants."""
+
+__version__ = "0.1.0"

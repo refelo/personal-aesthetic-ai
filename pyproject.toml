@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "personal-aesthetic-ai"
+version = "0.1.0"
+description = "Project-local visual reference search, creative workflows and MCP tools for AI agents"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT AND CC-BY-4.0"
+license-files = ["LICENSE", "NOTICE.md"]
+authors = [{name = "refelo"}]
+keywords = ["mcp", "visual-search", "photography", "eagle", "billfish", "agent-skills"]
+dependencies = []
+
+[project.urls]
+Repository = "https://github.com/refelo/personal-aesthetic-ai"
+Issues = "https://github.com/refelo/personal-aesthetic-ai/issues"
+
+[project.optional-dependencies]
+images = ["Pillow>=11.3,<14"]
+mcp = ["mcp>=1.27,<2", "Pillow>=11.3,<14"]
+clip = ["Pillow>=11.3,<14", "transformers>=4.55,<5", "torch>=2.7,<3", "safetensors>=0.5"]
+
+[project.scripts]
+personal-aesthetic-ai = "personal_aesthetic_ai.cli:main"
+
+[tool.setuptools]
+packages = ["personal_aesthetic_ai", "personal_aesthetic_ai.knowledge_data"]
+
+[tool.setuptools.package-data]
+personal_aesthetic_ai = ["knowledge_data/*", "*.html"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]

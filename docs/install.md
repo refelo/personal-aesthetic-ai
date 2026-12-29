@@ -1,0 +1,60 @@
+# 项目安装、更新和卸载
+
+先确认用户指定的**创作项目**和客户端。首次问：「要启用可选作者观点吗？」未答复时省略 `--opinions`，记录为 `unanswered`，保持关闭。明确同意加 `--opinions enable`，拒绝加 `--opinions disable`。这个选择只控制是否使用观点，不下载任何内容。
+
+在已核对来源的 [Personal Aesthetic AI](https://github.com/refelo/personal-aesthetic-ai) 本地副本中，使用 Python 3.11+。把 `PATH` 换成已存在的项目绝对路径，`codex` 换成用户的客户端。不要把图库、主目录或安装包本身当项目。不要直接运行远端脚本。
+
+```sh
+python -I -B install.py --project "PATH" --client codex
+python -I -B install.py --project "PATH" --client codex --apply
+python -I -B install.py --project "PATH" --client codex --status
+```
+
+先运行第一行，核对项目路径、目标文件和观点选择。用户已明确授权这些改动就继续执行第二行；范围不清时才询问。第三行只读检查项目内全部受管文件。再到客户端确认能否发现和加载 Skill，分开报告文件校验和实际加载结果。
+
+| `--client` | 项目内目录 |
+| --- | --- |
+| `opencode` | `.opencode/skills/` |
+| `codex` 或 `shared` | `.agents/skills/`，共用一份 |
+| `claude` | `.claude/skills/` |
+
+默认只复制 `personal-aesthetic-ai/SKILL.md`。指定 `--skill` 后只处理点名的项，例如 `--skill personal-aesthetic-ai --skill photo-review`。其他客户端目录已有同名 Skill 时先停下，让用户决定保留哪份。
+
+也可在已获准联网的 OpenCode V2 项目中使用 [HTTP Skill 目录](https://opencode.ai/docs/skills)。先核对版本和 [index.json](../skills/index.json)，把 `https://raw.githubusercontent.com/refelo/personal-aesthetic-ai/v0.1.0/skills/` 追加到项目配置的 `skills` 数组。这会提供四个 Skill。需要固定内容时，用核过的完整提交号替换版本标签。不要和本地同名副本重复安装。移除时只撤下该项。
+
+## 可选本地工具
+
+用户明确需要项目内工具时，在预览和应用命令中都加 `--tools`。需要带 `RELEASE_MANIFEST.json` 的发布包。安装器按清单核对 SHA-256，把 `run.py`、`personal_aesthetic_ai/` 程序包、`LICENSE` 和 `NOTICE.md` 放入项目的 `.personal-aesthetic-ai/runtime/`。清单用于核对文件内容，下载来源仍需单独确认。
+
+在创作项目根目录检查入口：
+
+```sh
+python -I -B .personal-aesthetic-ai/runtime/run.py --project . --help
+```
+
+工具使用本机 Python。已单独安装 CLI 时可跳过 `--tools`。安装器不联网、不调用 pip 或 npm，不改 MCP、全局设置或 `config.json`。接入图库和预览图片需要另行授权。
+
+## MCP 连接与断开
+
+需要 MCP 时，按[命令行与 MCP](commands.md)预览并连接。生成的启动参数以 `--project "PATH" serve --bound` 结尾，沿用客户端提供的工作目录。请从指定项目启动客户端，核对 `library_status` 的项目路径。不要将含本机绝对路径的配置提交或复制到另一项目，也不要设置 `cwd` 强行指向旧项目。旧版受管启动命令缺少 `--bound` 时，先断开再重新连接。
+
+卸载工具前，逐个断开使用它的客户端。在创作项目根目录执行下例；把 `codex` 换成对应的 `opencode`、`codex` 或 `claude`。`shared` 只用于安装 Skill。若使用源码或独立 CLI，改用相应入口，仍须明确指定该项目。
+
+```sh
+python -I -B .personal-aesthetic-ai/runtime/run.py --project . connect --client codex --remove
+python -I -B .personal-aesthetic-ai/runtime/run.py --project . connect --client codex --remove --apply
+```
+
+先核对第一行返回的 `target` 和 `action`，确认后再执行第二行。断开后请在客户端停止或重新加载服务。
+
+- `remove`：移除本项目自动创建且未手改的配置和对应连接记录。
+- `cleanup_receipt`：配置文件已不存在，只删除 `receipt` 指向的本项目连接记录。之后可重新连接。
+- `unmanaged`：没有本项目的管理记录，文件保持原状。手动接入的服务须自行核对并撤下对应项。
+- 配置已手改、记录异常或项目不符时会停止。请保留原文件，核实服务项及项目归属，避免删除其他配置。
+
+## 更新、卸载与冲突
+
+- 更新时从新版副本重新预览，沿用原客户端和选项。省略 `--opinions` 保留原选择；要改选择，显式指定新值。
+- 卸载时在原命令加 `--uninstall`，先预览，再加 `--apply`。仅删除记录中选定且未手改的文件。工具由首次安装它的客户端管理，卸载时需再加 `--tools`。项目仍有受管 MCP 连接记录时会先提示断开；只卸载 Skill 不受影响。保留用户文件、空目录、`.personal-aesthetic-ai/install.json` 中的选择及 `.gitignore`。
+- 首次安装会在 `.personal-aesthetic-ai/` 新建内容为 `*` 的 `.gitignore`。已有规则会保留；若无法确认能排除私有文件，先停下。已被 Git 跟踪的文件需另行检查。
+- 遇到手工资源、修改冲突、项目搬迁、链接或重解析点，不要强制覆盖。请核对实体路径和备份。不要同时运行多个安装器。写入失败或按 Ctrl+C 时会尝试回滚；断电或强制结束后，先用 `--status` 和原命令预览核对残留文件，保留未登记的内容。
