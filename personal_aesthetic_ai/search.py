@@ -193,9 +193,17 @@ def _visual(
         )
         if encoder.identity != model:
             raise ValueError("查询模型与索引不一致，请使用同一模型")
+
+        def confirm_online():
+            if provider == "voyage":
+                for name in needed:
+                    catalog.project.confirm(catalog.sources[name])
+
         if raw is not None:
+            confirm_online()
             seeds.append(unit(encoder.image(raw), dim=dim))
         if use_text:
+            confirm_online()
             seeds.append(unit(encoder.text(terms.semantic_text), dim=dim))
     if not seeds:
         raise ValueError("需要文字或图片作为向量检索条件")
@@ -358,6 +366,7 @@ class Search:
         effective = route
         if route == "hybrid":
             effective = "metadata" if not expected else "hybrid" if lexical else "vector"
+        self.catalog.confirm_results(rows)
         return {
             "results": rows,
             "effective_route": effective,
@@ -376,6 +385,7 @@ class Search:
             warnings.extend(group["warnings"])
             for row in group["results"]:
                 rows.append({**row, "number": len(rows) + 1, "group": i})
+        self.catalog.confirm_results(rows)
         return {
             "results": rows,
             "queries": queries,

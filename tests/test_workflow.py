@@ -446,6 +446,128 @@ class Workflow(unittest.TestCase):
         with self.assertRaises(ValueError):
             old.preview(row["asset_id"])
 
+    def test_preview_revoked_while_reading_must_not_be_returned(self):
+        from personal_aesthetic_ai.sources import read_asset
+
+        self.add("--preview")
+        ref = self.run_cli("search", "暖光")["results"][0]["asset_id"]
+        project = Project(self.root)
+
+        def revoke(asset):
+            pixels = read_asset(asset)
+            project.change("refs", preview=False)
+            return pixels
+
+        with patch("personal_aesthetic_ai.catalog.read_asset", side_effect=revoke):
+            with self.assertRaisesRegex(ValueError, "许可已更改"):
+                Catalog(project).preview(ref)
+
+    def test_revocation_during_batch_withholds_earlier_previews(self):
+        from personal_aesthetic_ai.preview import image_bytes
+
+        self.add("--preview")
+        keys = [r["asset_id"] for r in self.run_cli("search", "车站")["results"]]
+        self.assertEqual(len(keys), 2)
+        project = Project(self.root)
+        seen = []
+
+        def revoke_on_second(pixels):
+            seen.append(True)
+            if len(seen) == 2:
+                project.change("refs", preview=False)
+            return image_bytes(pixels)
+
+        with patch("personal_aesthetic_ai.preview.image_bytes", side_effect=revoke_on_second):
+            with self.assertRaisesRegex(ValueError, "许可已更改"):
+                Tools(project).call("get_image", {"asset_ids": keys})
+
+    def test_cli_checks_permissions_before_saving_a_rendered_preview(self):
+        from personal_aesthetic_ai import preview
+
+        self.add("--preview")
+        ref = self.run_cli("search", "暖光")["results"][0]["asset_id"]
+        project = Project(self.root)
+        photo, sheet = self.base / "one.jpg", self.base / "sheet.jpg"
+
+        def revoke(*args):
+            project.change("refs", preview=False)
+            return b"rendered"
+
+        with patch.object(preview, "image_bytes", side_effect=revoke):
+            self.run_cli("get", ref, "--preview", photo, fail=True)
+            self.assertFalse(photo.exists())
+        project.change("refs", preview=True)
+        with patch.object(preview, "contact_sheet", side_effect=revoke):
+            self.run_cli("search", "暖光", "--sheet", sheet, fail=True)
+            self.assertFalse(sheet.exists())
+
+    def test_recent_eagle_hit_reopens_only_its_live_entry(self):
+        eagle = self.base / "album.library"
+        local = eagle / "images/A.info"
+        other = eagle / "images/B.info"
+        for folder in (local, other):
+            jpeg(folder / "灯.jpg", "blue")
+            (folder / "metadata.json").write_text(
+                json.dumps({"name": "灯", "ext": "jpg", "id": folder.stem}), "utf-8"
+            )
+        (eagle / "metadata.json").write_bytes(b"{}")
+        project = Project(self.root)
+        project.add("album", "eagle", eagle, preview=True)
+        tools = Tools(project, gallery_root=self.base)
+        rows, _ = tools.call("search_images", {"queries": ["灯", "A.info"]})
+        ref = rows["results"][0]["asset_id"]
+        self.assertEqual(rows["results"][0]["path"], "images/A.info/灯.jpg")
+        meta = local / "metadata.json"
+        updated = dict(name="灯", ext="jpg", id="A", annotation="刚改的备注", folders=["X"])
+        meta.write_text(json.dumps(updated), "utf-8")
+        (eagle / "metadata.json").write_text(
+            json.dumps({"folders": [{"id": "X", "name": "新分组"}]}), "utf-8"
+        )
+        with patch("personal_aesthetic_ai.catalog.scan", side_effect=AssertionError("full scan")):
+            row, image = tools.call("get_image", {"asset_id": ref})
+            self.assertEqual(row["context"]["annotation"], "刚改的备注")
+            self.assertEqual(row["context"]["folders"], ["新分组"])
+            self.assertTrue(image.startswith(b"\xff\xd8"))
+            plan = {"sections": [{"items": [{"asset_id": ref}]}]}
+            gallery, _ = tools.call("export_gallery", {"folder": "selected", "plan": plan})
+            self.assertEqual(gallery["mapping"], {"1": ref})
+            project.change("album", preview=False)
+            with self.assertRaises(ValueError):
+                tools.call("get_image", {"asset_id": ref})
+            self.assertIsNone(tools.call("get_image", {"asset_id": ref, "preview": False})[1])
+            project.change("album", preview=True)
+            meta.write_text(json.dumps(dict(updated, isDeleted=True)), "utf-8")
+            with self.assertRaises(ValueError):
+                tools.call("get_image", {"asset_id": ref})
+            meta.write_text(json.dumps(updated), "utf-8")
+            jpeg(local / "灯.jpg", "red")
+            with self.assertRaises(ValueError):
+                tools.call("get_image", {"asset_id": ref})
+            project.change("album", preview=None)
+            with self.assertRaises(ValueError):
+                tools.call("get_image", {"asset_id": ref})
+
+    def test_revoking_during_gallery_preparation_stops_before_publishing(self):
+        from personal_aesthetic_ai import gallery
+
+        self.add("--preview")
+        project = Project(self.root)
+        tools = Tools(project, gallery_root=self.base)
+        rows, _ = tools.call("search_images", {"query": "车站"})
+        ref = rows["results"][0]["asset_id"]
+        plan = {"sections": [{"items": [{"asset_id": ref}]}]}
+        render = gallery.render
+
+        def revoke(*args):
+            page = render(*args)
+            project.change("refs", preview=False)
+            return page
+
+        with patch.object(gallery, "render", side_effect=revoke):
+            with self.assertRaises(ValueError):
+                tools.call("export_gallery", {"folder": "cancelled", "plan": plan})
+        self.assertFalse((self.base / "cancelled").exists())
+
     def test_index_mixed_static_and_animated_images(self):
         self.add()
         Image.new("RGB", (16, 16), "red").save(

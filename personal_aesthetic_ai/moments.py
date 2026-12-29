@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import hashlib
 import json
 import os
@@ -15,6 +15,8 @@ import tempfile
 from typing import BinaryIO
 import unicodedata
 import zlib
+
+from .project import Project, directory_id, exclusive
 
 
 _MAX = 128 * 1024
@@ -114,11 +116,16 @@ def _unique(pairs):
     return obj
 
 
-def _read(path: Path, maximum: int) -> dict:
+def _snapshot(path: Path, maximum: int) -> tuple[bytes, tuple]:
     with _open_file(path) as stream:
+        version = _identity(os.fstat(stream.fileno()))
         data = stream.read(maximum + 1)
     if len(data) > maximum:
         raise ValueError("文件过大")
+    return data, version
+
+
+def _decode(data: bytes) -> dict:
     try:
         obj = json.loads(data.decode("utf-8-sig"), object_pairs_hook=_unique)
     except (ValueError, RecursionError):
@@ -205,6 +212,13 @@ def _folder(state: Path) -> Path:
     return _local(state.absolute() / "moments")
 
 
+def _filename(mid: str) -> str:
+    match = _ID.fullmatch(mid) if isinstance(mid, str) else None
+    if not match:
+        raise ValueError("无效笔记 ID")
+    return match[1] + ".json"
+
+
 def validate_moment(record: dict) -> dict:
     """Normalize a new record without touching state or probing any named file."""
     row = _normalize(record)
@@ -228,26 +242,50 @@ def save_moment(state: Path, record: dict, *, expected: str | None = None) -> di
         raise ValueError("笔记或源片与预期版本不一致")
     folder = _folder(state)
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-    dest = _local(folder / (mid.split(":")[1] + ".json"))
-    if dest.exists():
-        return get_moment(state, mid)
-    fd, name = tempfile.mkstemp(dir=folder)
-    try:
-        with os.fdopen(fd, "wb") as tmp:
-            tmp.write(raw)
-            tmp.flush()
-            os.fsync(fd)
-        os.replace(name, dest)
-    finally:
-        Path(name).unlink(missing_ok=True)
+    with exclusive(folder / ".write.lock"):
+        dest = _local(folder / _filename(mid))
+        if dest.exists():
+            return get_moment(state, mid)
+        _publish(dest, raw)
     return _public(row, mid)
 
 
+def _publish(dest: Path, raw: bytes, *, verify=None) -> tuple:
+    """Publish an immutable note without replacing a concurrent writer's file."""
+    fd, name = tempfile.mkstemp(dir=dest.parent)
+    temp = Path(name)
+    created = None
+    try:
+        with os.fdopen(fd, "wb") as tmp:
+            created = os.fstat(fd)
+            tmp.write(raw)
+            tmp.flush()
+            os.fsync(fd)
+        if verify is not None:
+            verify()
+        if not os.path.samestat(created, _local(temp).lstat()) or _snapshot(temp, _MAX)[0] != raw:
+            raise ValueError("笔记暂存文件已变化")
+        if os.name == "nt":
+            os.rename(temp, dest)
+        else:
+            os.link(temp, dest)  # POSIX rename can overwrite a newly appeared file.
+    finally:
+        if (
+            created is not None
+            and os.path.lexists(temp)
+            and os.path.samestat(created, temp.lstat())
+        ):
+            temp.unlink()
+    info = _local(dest).lstat()
+    if not os.path.samestat(created, info):
+        raise ValueError("保存后笔记已更换")
+    return _identity(info)
+
+
 def _load(state: Path, mid: str) -> dict:
-    match = _ID.fullmatch(mid) if isinstance(mid, str) else None
-    if not match:
-        raise ValueError("无效笔记 ID")
-    row = _normalize(_read(_folder(state) / (match[1] + ".json"), _MAX), stored=True)
+    name = _filename(mid)
+    data, _ = _snapshot(_folder(state) / name, _MAX)
+    row = _normalize(_decode(data), stored=True)
     if _encode(row)[0] != mid:
         raise ValueError("笔记摘要不符")
     return row
@@ -255,6 +293,49 @@ def _load(state: Path, mid: str) -> dict:
 
 def get_moment(state: Path, moment_id: str) -> dict:
     return _public(_load(state, moment_id), moment_id)
+
+
+def unbind_moment(project: Project, moment_id: str, *, apply: bool = False) -> dict:
+    """Retire exactly one project-owned binding, keeping its text and all clocks."""
+    if type(apply) is not bool:
+        raise ValueError("请明确是否应用")
+    name = _filename(moment_id)
+    project.verify()
+    folder = _folder(project.state)
+    parents = directory_id(project.state), directory_id(folder)
+    with exclusive(folder / ".write.lock") if apply else nullcontext():
+        old = folder / name
+        original = _snapshot(old, _MAX)
+        row = _normalize(_decode(original[0]), stored=True)
+        # Reading tolerates formatting changes; removing a record requires exact bytes.
+        if _encode(row) != (moment_id, original[0]):
+            raise ValueError("笔记格式或摘要已变化，请保留原件并核对")
+        if not row.get("preview"):
+            raise ValueError("此笔记没有取帧绑定")
+        _path_syntax(Path(row["source_path"]))  # Never probe the source, even on apply.
+        for field in ("preview", "source_path", "source_sha256"):
+            del row[field]
+        new_id, raw = _encode(row)
+        dest = _local(folder / _filename(new_id))
+
+        def verify_binding():
+            project.verify()
+            current = directory_id(project.state), directory_id(folder)
+            if current != parents or _snapshot(old, _MAX) != original:
+                raise ValueError("项目目录或绑定笔记已变化，请重新核对")
+
+        try:
+            version = _identity(dest.lstat())
+        except FileNotFoundError:
+            version = _publish(dest, raw, verify=verify_binding) if apply else None
+        if version is not None and _snapshot(dest, _MAX) != (raw, version):
+            raise ValueError("纯文字笔记格式或内容不符，请保留两份记录并核对")
+        if apply:
+            verify_binding()
+            if _identity(_local(dest).lstat()) != version:
+                raise ValueError("纯文字笔记已变化，请重新核对")
+            old.unlink()
+    return {"applied": apply, "old_id": moment_id, "new_id": new_id}
 
 
 def _fold(text: str) -> str:
@@ -455,6 +536,8 @@ def frame_bytes(state: Path, moment_id: str) -> bytes:
         frame = _extract(source, path.suffix.lower(), row["source_s"])
         if _digest(source) != row["source_sha256"]:
             raise ValueError("取帧期间源片已变化")
+    # A concurrent unbind must also stop a frame that was still being extracted.
+    _load(state, moment_id)
     return frame
 
 
@@ -462,7 +545,8 @@ def hex_marks(path: Path) -> list[dict]:
     """Read just the selected metadata file. Return note fragments, never save."""
     if not isinstance(path, Path) or path.name.lower() not in ("annotation.json", "scrawl.json"):
         raise ValueError("请选择 annotation.json 或 scrawl.json")
-    obj = _read(path, 8 * 1024 * 1024)
+    data, _ = _snapshot(path, 8 * 1024 * 1024)
+    obj = _decode(data)
     meta = obj.get("annotation", obj) if path.name.lower() == "annotation.json" else obj
     if not isinstance(meta, dict) or not isinstance(meta.get("strokes"), list):
         raise ValueError("未知圈画格式")

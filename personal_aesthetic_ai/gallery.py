@@ -238,6 +238,7 @@ def export_gallery(
     fetch: Callable[[str], bytes],
     *,
     protected_roots: list[Path],
+    before_write: Callable[[], None] | None = None,
 ) -> dict:
     """先核对计划和所有图片，再向指定目录写入三个固定文件。"""
     target = Path(output_dir)
@@ -253,6 +254,8 @@ def export_gallery(
     payload["gallery.json"] = _json(data)
     if _inspect(target, protected_roots) != old:
         raise ValueError("准备图片期间目录已更改。")
+    if before_write is not None:
+        before_write()
     target.mkdir(parents=True, exist_ok=True)
     if not old:
         for name, raw in payload.items():

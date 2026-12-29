@@ -108,10 +108,19 @@ def frame(project: Project, moment_id: str) -> tuple[str, bytes]:
     return f"frame:{moment_id}:{hashlib.sha256(data).hexdigest()}", data
 
 
-def export(project: Project, target: Path, plan: dict, *, allow_frames=False) -> dict:
+def export(
+    project: Project,
+    target: Path,
+    plan: dict,
+    *,
+    allow_frames=False,
+    eagle_keys: dict[str, str] | None = None,
+) -> dict:
     from .gallery import export_gallery
 
     catalog = Catalog(project)
+    used_sources = set()
+    used_moments = set()
 
     def fetch(asset_id: str) -> bytes:
         if asset_id.startswith("frame:"):
@@ -123,7 +132,26 @@ def export(project: Project, target: Path, plan: dict, *, allow_frames=False) ->
             identity, data = frame(project, ref)
             if identity != asset_id:
                 raise ValueError("该帧已变化，请重新确认画面")
+            used_moments.add(ref)
             return data
-        return catalog.preview(asset_id)
+        item, data = catalog.resolve(
+            asset_id, preview=True, eagle_key=eagle_keys.get(asset_id) if eagle_keys else None
+        )
+        used_sources.add(item.source)
+        return data
 
-    return export_gallery(target, plan, fetch, protected_roots=project.protected_roots())
+    def confirm():
+        if project.sources() != catalog.sources:
+            raise ValueError("准备图册期间来源或授权有变化，请重新核对")
+        for src in used_sources:
+            project.confirm(src)
+        if used_moments:
+            from .moments import get_moment
+
+            for mid in used_moments:
+                if not get_moment(project.state, mid).get("preview"):
+                    raise ValueError("视频帧不在预览授权内")
+
+    return export_gallery(
+        target, plan, fetch, protected_roots=project.protected_roots(), before_write=confirm
+    )

@@ -24,6 +24,7 @@ license: MIT
 ## 项目已有工具时
 
 - 用现有 MCP 的 `library_status` 核对项目。`find` 看项目经验、方法和时间笔记；`search_images` 找图库，`get_image` 按 ID 看图。收到图片和用户能看到图片是两件事。只给了路径时不要声称看过。
+- 对方明确想回顾以前的取舍时，用 `get_image` 的 `allow_feedback: true` 看这张图当时的用途和条件。回到本人原话，核对这次是否仍适用。普通找图不附带个人反馈。
 - 若项目中已有 `.personal-aesthetic-ai/runtime/run.py`，也可以在创作项目根目录用该项目的 Python 运行 `python -I -B .personal-aesthetic-ai/runtime/run.py --project . status`。查内置方法可把 `status` 换成 `find "裁切" --scope method`。先确认项目与来源，不为了找它而扫描其他目录。
 - 需要导出、维护或开启新权限时，查[对应版本的命令说明](https://github.com/refelo/personal-aesthetic-ai/blob/v0.1.0/docs/commands.md)。用获准的大图做判断，文件名或检索相似度只够挑候选。没有这些工具也可以直接使用当次提供的材料。
 

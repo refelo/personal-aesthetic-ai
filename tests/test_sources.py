@@ -437,6 +437,17 @@ class SourceTests(unittest.TestCase):
         self.assertEqual(self.rows(), [])
         self.assertTrue(self.warnings)
 
+    def test_large_eagle_scan_keeps_order_and_rejects_invalid_entries(self):
+        self.put("metadata.json", b"{}")
+        for i in reversed(range(150)):
+            self.eagle(f"A{i:03}", isDeleted=i % 23 == 0)
+        self.put("images/A051.info/metadata.json", b"invalid")
+        expected = [f"A{i:03}" for i in range(150) if i % 23 != 0 and i != 51]
+        self.assertEqual([a.key for a in self.rows()], expected)
+        self.assertEqual(self.warnings, ["已跳过 1 个无法核对的 Eagle 条目。"])
+        with self.assertRaises(ValueError):
+            sources.eagle_entry(self.source, "../A000", [])
+
     def sql(self, sql):
         with closing(sqlite3.connect(self.db)) as db:
             db.executescript(sql)
@@ -582,6 +593,42 @@ class SourceTests(unittest.TestCase):
         self.assertEqual(read_asset(lamp), png())
         self.assertEqual(self.snapshot(), before)
         self.assertEqual(self.warnings, [])
+
+    def test_billfish_direct_lookup_checks_only_referenced_files_and_never_loses_guards(self):
+        from personal_aesthetic_ai.catalog import Catalog
+        from personal_aesthetic_ai.project import Project
+
+        self.generation(v2=True)
+        studio = self.base / "studio"
+        studio.mkdir()
+        project = Project(studio)
+        project.add("local", "billfish", self.root, preview=True)
+        a, b = [r["asset_id"] for r in Catalog(project).pending()["results"]]
+        self.sql("UPDATE bf_material_userdata SET note='新备注' WHERE file_id=10;")
+        fresh = Catalog(project)
+        with patch.object(sources, "_image_stat", wraps=sources._image_stat) as probe:
+            self.assertEqual(fresh.get(a)["context"]["annotation"], "新备注")
+            self.assertEqual(
+                {c.args[0] for c in probe.call_args_list}, {self.root / "海/夜/灯.png"}
+            )
+        with patch.object(sources, "_billfish_rows", side_effect=AssertionError):
+            self.assertEqual(fresh.preview(b), png())
+        self.sql("UPDATE bf_file SET is_hide=1 WHERE id=10;")
+        with patch.object(sources, "_read", side_effect=AssertionError):
+            with self.assertRaises(ValueError):
+                fresh.preview(a)
+            with self.assertRaises(ValueError):
+                Catalog(project).preview(a)
+            self.sql("INSERT INTO bf_file VALUES (12,'船.png',2,1,0);")
+            with self.assertRaises(ValueError):
+                Catalog(project).preview(b)
+        self.sql("DELETE FROM bf_file WHERE id=12; UPDATE bf_file SET is_hide=0;")
+        self.assertEqual(len(Catalog(project).collect()), 2)
+        (self.root / "海/夜/灯.png").unlink()
+        with self.assertRaises((ValueError, OSError)):
+            Catalog(project).preview(a)
+        remaining = Catalog(project).collect()
+        self.assertEqual([v.key for v in remaining.values()], ["11"])
 
     def test_billfish_two_tag_tables_link_and_hidden_ancestor(self):
         self.generation(v2=True)

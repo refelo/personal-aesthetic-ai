@@ -20,6 +20,8 @@ python -I -B install.py --project "PATH" --client codex --status
 
 默认只复制 `personal-aesthetic-ai/SKILL.md`。指定 `--skill` 后只处理点名的项，例如 `--skill personal-aesthetic-ai --skill photo-review`。其他客户端目录已有同名 Skill 时先停下，让用户决定保留哪份。
 
+**客户端实测**：[Linux 隔离测试](https://github.com/refelo/personal-aesthetic-ai/actions/runs/52493445555)里，OpenCode 2.6.7 分别从 `.opencode/skills/` 和 `.agents/skills/` 发现四份 Skill，Codex 0.180.0 从受信项目的 `.agents/skills/` 发现四份。两个客户端均完成 MCP 初始化并拿到六个默认工具。这里测试了名称、描述和工具发现，未发送模型对话。Claude Code 仅验证了项目文件和配置。
+
 也可在已获准联网的 OpenCode V2 项目中使用 [HTTP Skill 目录](https://opencode.ai/docs/skills)。先核对版本和 [index.json](../skills/index.json)，把 `https://raw.githubusercontent.com/refelo/personal-aesthetic-ai/v0.1.0/skills/` 追加到项目配置的 `skills` 数组。这会提供四个 Skill。需要固定内容时，用核过的完整提交号替换版本标签。不要和本地同名副本重复安装。移除时只撤下该项。
 
 ## 可选本地工具
@@ -62,7 +64,7 @@ python -I -B run.py --project "PATH" source remove refs
 python -I -B run.py --project "PATH" status
 ```
 
-断开来源不删除图库、已有导出、备注或向量。另行登记的文档和视频要分别处理。完成所需撤权及 MCP 断开后，再预览和执行卸载：
+断开来源不删除图库、已有导出、备注或向量。另行登记的[文档](knowledge.md)使用 `record unlink "DOCUMENT_ID"` 断开；要保留文字并撤销某条[视频笔记](moments.md)的取帧授权，先预览 `moment unbind "MOMENT_ID"`，再按授权加 `--apply`。完成所需撤权及 MCP 断开后，再预览和执行卸载：
 
 ```sh
 python -I -B install.py --project "PATH" --client codex --uninstall

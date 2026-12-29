@@ -137,6 +137,9 @@ def _commands():
     p = sub.add_parser("get")
     p.add_argument("id")
     p.add_argument("--frame", type=Path, help="把对应静帧预览保存到新 .jpg 文件")
+    p = sub.add_parser("unbind", help="预览解除单条取帧绑定，保留文字和时码")
+    p.add_argument("id", help="已绑定的完整笔记 ID")
+    p.add_argument("--apply", action="store_true", help="保存纯文字版本并移除这条绑定")
     p = sub.add_parser("hex")
     p.add_argument("file", type=Path)
     sub = cmds.add_parser("lightroom", help="分析 XMP 或对照两份 JPEG 导出").add_subparsers(
@@ -208,6 +211,8 @@ def _moment(project: Project, args):
 
     if args.action == "hex":
         return {"marks": moments.hex_marks(local_path(args.file))}
+    if args.action == "unbind":
+        return moments.unbind_moment(project, args.id, apply=args.apply)
     if args.action == "get":
         item = moments.get_moment(project.state, args.id)
         if args.frame:
@@ -265,6 +270,7 @@ def _search(project: Project, args):
         )
     if args.sheet and data["results"]:
         sheet = preview.contact_sheet(data["results"], catalog.preview)
+        catalog.confirm_results(data["results"])
         data["sheet"] = preview.save_preview(project, args.sheet, sheet)
     return data
 
@@ -308,11 +314,12 @@ def dispatch(args):
         return _search(project, args)
     if args.cmd == "get":
         catalog = Catalog(project)
-        result = catalog.get(args.asset_id)
+        result, raw = catalog.inspect(args.asset_id, preview=args.preview is not None)
         if args.allow_feedback:
             result["feedback"] = knowledge.feedback_for(project.state, args.asset_id)
-        if args.preview:
-            data = preview.image_bytes(catalog.preview(args.asset_id))
+        if raw is not None:
+            data = preview.image_bytes(raw)
+            catalog.confirm_results([result])
             result["preview_file"] = preview.save_preview(project, args.preview, data)
         return result
     if args.cmd == "gallery":
@@ -393,6 +400,8 @@ def main(argv=None) -> int:
         message = str(error)
         if isinstance(error, ImportError):
             message = f"请在当前 Python 环境安装缺少的可选依赖：{error.name}"
+        elif isinstance(error, OSError) and args.cmd == "moment" and args.action == "unbind":
+            message = "无法确认解绑结果，请核对项目、笔记 ID 和文件状态，勿自动重试"
         print(json.dumps({"error": message}, ensure_ascii=False), file=sys.stderr)
         return 2
     return 0

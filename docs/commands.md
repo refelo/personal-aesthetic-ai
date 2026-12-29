@@ -72,6 +72,7 @@ python -I -B run.py --project "PROJECT" search --source refs --image "REFERENCE.
 | 视频时间笔记 | `moment save "examples/moment.json" --apply`，再 `find "桥墩" --scope moment` 和 `moment get "ID"` |
 | 读指定 [Hex 圈画](moments.md) | `moment hex "annotation.json"`，不会扫描录屏目录或自动存笔记 |
 | 已获准把准确源时码绑定到本机视频 | 在 `moment save` 时加 `--bind "SOURCE.mp4"`；随后 `moment get "ID" --frame "OUT/frame.jpg"`。取帧需 FFmpeg。导出该帧须使用返回的 `asset_id`，给 `gallery` 加 `--allow-frames` |
+| 保留时码与笔记，撤销这条笔记的取帧授权 | `moment unbind "MOMENT_ID"` 预览，确认后加 `--apply`。保存返回的纯文字笔记 ID。同一源片的其他绑定要分别处理 |
 | 检查一份 [Lightroom](lightroom.md) 导出或 XMP | `lightroom analyze "A.jpg"` 或 `lightroom analyze "A.xmp"` |
 | 两份同尺寸的实际导出做交互对比 | `lightroom compare "A.jpg" "B.jpg" "OUT/compare.html"`，只写新文件 |
 

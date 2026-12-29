@@ -47,7 +47,7 @@ https://github.com/refelo/personal-aesthetic-ai
 
 ## 安装与数据
 
-- [项目安装器](docs/install.md)支持 OpenCode、Codex 和 Claude Code 的项目级 Skill。已有工具可以直接用命令行，也可以接入[本地 MCP 服务](docs/commands.md)。
+- [项目安装器](docs/install.md)可把 Skill 放入 OpenCode、Codex 或 Claude Code 项目。OpenCode 与 Codex 已通过[客户端发现测试](https://github.com/refelo/personal-aesthetic-ai/actions/runs/52493445555)。本地工具可直接用命令行，也可以接入 [MCP 服务](docs/commands.md)。
 - 默认不扫描图库、不发图片、不购买服务。登记来源、共享预览、付费调用和写回各自授权。项目数据保存在 `.personal-aesthetic-ai/`。如果助手运行在云端，它收到的内容仍可能离开本机。
 - 附带五张原创示例卡。收藏、个人笔记和反馈由你自己提供。星级的含义和哪些结论值得长期保留，也由你决定。
 

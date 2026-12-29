@@ -7,26 +7,32 @@ import json
 import os
 import re
 from collections import defaultdict
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
 from .models import Asset, Source
 from .notes import _note_folder, _read_note, load_note
 from .project import Project, local_path
-from .sources import read_asset, scan, validate_source
+from .sources import (
+    _billfish_candidates,
+    eagle_entry,
+    ordered_reads,
+    read_asset,
+    scan,
+    validate_source,
+)
 
 IMAGE_ID = re.compile(r"img:([a-zA-Z0-9_-]{1,48}):[a-f0-9]{24}:[a-f0-9]{64}")
 
 
-def _note_reads(items, read, *, workers):
-    """Overlap filesystem checks but keep order and bound outstanding work on 3.11."""
-    if len(items) < 32:
-        yield from map(read, items)
-        return
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        for i in range(0, len(items), 128):
-            yield from pool.map(read, items[i : i + 128])
+def _by_locator(assets) -> dict[str, Asset]:
+    entries = {}
+    for asset in assets:
+        key = locator(asset)
+        if key in entries:
+            raise ValueError("素材身份冲突，请核对来源")
+        entries[key] = asset
+    return entries
 
 
 def locator(asset: Asset) -> str:
@@ -100,6 +106,7 @@ class Catalog:
         self.sources = {s.name: s for s in project.select(names)}
         self.warnings: list[str] = []
         self._scanned: dict[str, dict[str, Asset]] = {}
+        self._billfish_lookup: dict[str, dict[str, Asset]] = {}
         self._notes: dict[str, list[dict]] | None = None
 
     def assets(self, name: str) -> dict[str, Asset]:
@@ -109,13 +116,7 @@ class Catalog:
             source = self.sources[name]
             self.project.confirm(source)
             validate_source(source)
-            entries = {}
-            for asset in scan(source, self.warnings):
-                key = locator(asset)
-                if key in entries:
-                    raise ValueError("素材身份冲突，请核对来源")
-                entries[key] = asset
-            self._scanned[name] = entries
+            self._scanned[name] = _by_locator(scan(source, self.warnings))
         return self._scanned[name]
 
     def collect(self) -> dict[str, Asset]:
@@ -152,7 +153,7 @@ class Catalog:
                 return None
 
         by_key = defaultdict(list)
-        for item in _note_reads(names, read, workers=4):
+        for item in ordered_reads(names, read, workers=4):
             if item is None:
                 self.warnings.append("跳过一条损坏或身份不符的本地备注")
                 continue
@@ -169,6 +170,11 @@ class Catalog:
             if self.sources.get(source.name) != source:
                 raise ValueError("来源未登记或不在本次范围")
             self.project.confirm(source)
+
+    def confirm_results(self, rows: list[dict]) -> None:
+        """A batch may span multiple libraries and outlive its first permission check."""
+        for name in dict.fromkeys(row["source"] for row in rows):
+            self.project.confirm(self.sources[name])
 
     def _document_parts(self, entries: dict[str, Asset], matches_note):
         """Keep possible versions separate until the original bytes select one."""
@@ -216,7 +222,7 @@ class Catalog:
             return key, current, versions.get(current)
 
         # Originals can be large. Keep at most two in flight; never retain pixels.
-        for key, current, note in _note_reads(pending, read, workers=2):
+        for key, current, note in ordered_reads(pending, read, workers=2):
             if current is None:
                 del data[key]
                 continue
@@ -228,31 +234,61 @@ class Catalog:
             self._confirm_sources(entries)
         return data
 
-    def resolve(self, asset_id: str, *, preview: bool = False) -> tuple[Asset, bytes]:
+    def eagle_keys(self, rows: list[dict]) -> dict[str, str]:
+        """Return only item numbers for actual hits, never cached notes or pixels."""
+        return {
+            row["asset_id"]: self._scanned[row["source"]][row["asset_id"].rsplit(":", 1)[0]].key
+            for row in rows
+            if row["kind"] == "eagle"
+        }
+
+    def resolve(
+        self, asset_id: str, *, preview: bool = False, eagle_key: str | None = None
+    ) -> tuple[Asset, bytes]:
         match = IMAGE_ID.fullmatch(asset_id)
         if not match:
             raise ValueError("需要检索结果中的完整 asset_id")
         name = match[1]
         if name not in self.sources:
             raise ValueError("来源未登记或不在本次范围")
-        self.project.confirm(self.sources[name])
-        if preview and not self.sources[name].preview:
+        source = self.sources[name]
+        self.project.confirm(source)
+        if preview and not source.preview:
             raise ValueError(f"来源 {name} 未允许图片预览")
         key = asset_id.rsplit(":", 1)[0]
-        asset = self.assets(name).get(key)
-        if not asset:
+        if eagle_key is not None and source.kind == "eagle":
+            asset = eagle_entry(source, eagle_key, self.warnings)
+        elif source.kind == "billfish" and name not in self._scanned:
+            # Keep provisional DB rows out of search, indexing and status. All
+            # visibility, path, snapshot and image checks run on the actual hit.
+            if name not in self._billfish_lookup:
+                self._billfish_lookup[name] = _by_locator(
+                    _billfish_candidates(source, self.warnings)
+                )
+            asset = self._billfish_lookup[name].get(key)
+        else:
+            asset = self.assets(name).get(key)
+        if not asset or locator(asset) != key:
             raise ValueError("找不到原来的素材，请重新检索")
+        self.project.confirm(source)
         content = read_asset(asset)
         if identify(key, content) != asset_id:
             raise ValueError("素材内容已变化；请重新检索，不要沿用原编号")
+        self.project.confirm(source)
         return asset, content
 
-    def get(self, asset_id: str) -> dict:
-        asset, _ = self.resolve(asset_id)
-        return {
+    def inspect(
+        self, asset_id: str, *, preview: bool = False, eagle_key: str | None = None
+    ) -> tuple[dict, bytes | None]:
+        asset, pixels = self.resolve(asset_id, preview=preview, eagle_key=eagle_key)
+        info = {
             **label(asset, asset_id),
             "context": context(asset, load_note(self.project.state, asset_id)),
         }
+        return info, pixels if preview else None
+
+    def get(self, asset_id: str) -> dict:
+        return self.inspect(asset_id)[0]
 
     def preview(self, asset_id: str) -> bytes:
         return self.resolve(asset_id, preview=True)[1]
@@ -276,4 +312,5 @@ class Catalog:
             rows.append(label(asset, asset_id))
             if len(rows) == limit:
                 break
+        self._confirm_sources(entries)
         return {"results": rows, "warnings": self.warnings[:20]}

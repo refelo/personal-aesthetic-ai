@@ -137,6 +137,9 @@ class Tools:
         self.gallery_root = local_path(gallery_root, directory=True) if gallery_root else None
         self.allow_frames = allow_frames
         self.clip_model = clip_model
+        # Only this stdio process knows these recent public-ID → Eagle-number hints.
+        # Re-authorize and re-read the actual entry on every follow-up.
+        self._eagle_keys: dict[str, str] = {}
 
     def call(self, name: str, params: dict) -> tuple[dict, bytes | list[tuple[str, bytes]] | None]:
         project = self.project
@@ -165,23 +168,32 @@ class Tools:
                 data = search.query(
                     **args, model_path=self.clip_model if args.get("provider") == "clip" else None
                 )
-            return data, (
+            picture = (
                 preview.contact_sheet(data["results"], catalog.preview)
                 if sheet and data["results"]
                 else None
             )
+            if picture:
+                catalog.confirm_results(data["results"])
+            for ref, item_key in catalog.eagle_keys(data["results"]).items():
+                self._eagle_keys.pop(ref, None)
+                self._eagle_keys[ref] = item_key
+            while len(self._eagle_keys) > 256:
+                self._eagle_keys.pop(next(iter(self._eagle_keys)))
+            return data, picture
         if name == "get_image":
             catalog = Catalog(project)
             if ("asset_id" in args) == ("asset_ids" in args):
                 raise ValueError("请提供 asset_id 或 asset_ids 其中之一")
 
             def read_one(key):
-                data = catalog.get(key)
+                data, raw = catalog.inspect(
+                    key, preview=args.get("preview", True), eagle_key=self._eagle_keys.get(key)
+                )
                 if args.get("allow_feedback") is True:
                     data["feedback"] = knowledge.feedback_for(project.state, key)
-                photo = (
-                    preview.image_bytes(catalog.preview(key)) if args.get("preview", True) else None
-                )
+                photo = preview.image_bytes(raw) if raw is not None else None
+                project.confirm(catalog.sources[data["source"]])
                 return data, photo
 
             if "asset_id" in args:
@@ -202,6 +214,7 @@ class Tools:
                 rows.append({**row, "position": position})
                 if photo:
                     photos.append((f"本次取图 {position} · {key}", photo))
+            catalog.confirm_results(rows)
             return {"results": rows, "errors": errors}, photos
         if name == "find":
             return service.discover(project, **args), None
@@ -225,7 +238,11 @@ class Tools:
             if not re.fullmatch(r"[\w-]{1,80}", folder):
                 raise ValueError("目录名只取文字、数字、短横线或下划线")
             return service.export(
-                project, self.gallery_root / folder, args["plan"], allow_frames=self.allow_frames
+                project,
+                self.gallery_root / folder,
+                args["plan"],
+                allow_frames=self.allow_frames,
+                eagle_keys=self._eagle_keys,
             ), None
         raise ValueError("未提供该工具")
 

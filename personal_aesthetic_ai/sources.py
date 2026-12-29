@@ -10,6 +10,7 @@ import sqlite3
 import stat
 from collections import Counter, defaultdict
 from collections.abc import Iterable
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
 from unicodedata import normalize
@@ -97,6 +98,16 @@ _SKIP = {
     "备份",
     "system32",
 }
+
+
+def ordered_reads(items, read, *, workers=4):
+    """Overlap independent file I/O, with bounded work and stable order on Python 3.11+."""
+    if len(items) < 32 or workers == 1:
+        yield from map(read, items)
+        return
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        for start in range(0, len(items), 128):
+            yield from pool.map(read, items[start : start + 128])
 
 
 def _simple(name):
@@ -456,17 +467,24 @@ def _eagle_item(folder, device):
     return folder / (title + ext), data
 
 
-def _eagle(source, device, warnings):
+def _eagle(source, device, warnings, *, item_key=None):
+    images = source.root / "images"
+    if item_key is None:
+        folders = sorted(images.iterdir(), key=lambda p: p.name)
+    else:
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", item_key) or not _simple(item_key + ".info"):
+            raise ValueError("无效的 Eagle 条目编号。")
+        folders = (images / (item_key + ".info"),)
     names = _names(source, device, warnings)
-    skipped = 0
-    for folder in sorted((source.root / "images").iterdir(), key=lambda p: p.name):
+
+    def inspect(folder):
         if not re.fullmatch(r"[A-Za-z0-9_-]+\.info", folder.name) or not _simple(folder.name):
-            continue
+            return None
         try:
             _stat(folder, directory=True, device=device)
             item = _eagle_item(folder, device)
             if item is None:
-                continue
+                return None
             path, data = item
             _image_stat(path, device)
             comments = (
@@ -475,7 +493,7 @@ def _eagle(source, device, warnings):
                 else _text(row)
                 for row in _items(data, "comments")
             )
-            yield Asset(
+            return Asset(
                 source,
                 folder.stem,
                 path,
@@ -488,9 +506,25 @@ def _eagle(source, device, warnings):
                 comments=tuple(filter(None, comments)),
             )
         except (OSError, ValueError):
+            return False
+
+    skipped = 0
+    for asset in ordered_reads(folders, inspect, workers=4 if os.name == "nt" else 1):
+        if asset is False:
             skipped += 1
+        elif asset is not None:
+            yield asset
     if skipped:
         warnings.append(f"已跳过 {skipped} 个无法核对的 Eagle 条目。")
+
+
+def eagle_entry(source: Source, item_key: str, warnings: list[str]) -> Asset | None:
+    """Reopen one recent hit through the same visibility checks as a full scan."""
+    if source.kind != "eagle":
+        raise ValueError("仅适用于 Eagle 图库")
+    device = _root(source)
+    _stat(source.root / "images", directory=True, device=device)
+    return next(_eagle(source, device, warnings, item_key=item_key), None)
 
 
 _SCHEMA = {
@@ -623,7 +657,7 @@ def _chain(table, parent, valid):
     return tuple(reversed(parts)), visible
 
 
-def _billfish_rows(source, db, device, warnings, tag_table, fields, snapshot):
+def _billfish_rows(source, db, device, warnings, tag_table, fields, snapshot, *, for_lookup=False):
     if "is_hide" not in fields["bf_file"] or not {"hide", "is_hide"} & fields["bf_folder"]:
         warnings.append("Billfish 缺少文件 is_hide 或目录 hide 标志，无法完整核对隐藏状态。")
     folder_fields = ",".join(("id", "name", "pid", *sorted(_STATUS & fields["bf_folder"])))
@@ -669,10 +703,11 @@ def _billfish_rows(source, db, device, warnings, tag_table, fields, snapshot):
         counts[normalized] += 1
         if visible and _clear(states) and str(fid) not in recycled:
             candidates[fid] = parts, name, normalized
-    for fid, (parts, name, normalized) in candidates.items():
+
+    def inspect(fid):
+        parts, name, normalized = candidates[fid]
         if counts[normalized] != 1:
-            skipped += 1
-            continue
+            return None
         path = source.root.joinpath(*parts, name)
         score, note, origin = notes.get(fid, (None, "", ""))
         asset = Asset(
@@ -680,30 +715,40 @@ def _billfish_rows(source, db, device, warnings, tag_table, fields, snapshot):
             str(fid),
             path,
             path.stem,
-            tuple(tags[fid]),
+            tuple(tags.get(fid, ())),
             _text(note),
             _rating(score),
             _text(origin),
             parts,
             snapshot=snapshot,
         )
+        if for_lookup:
+            # A direct ID lookup must still run read_asset() on its match before
+            # returning any information. No need to stat unrelated files here.
+            return asset
         try:
             current = source.root
-            for name in asset.folders:
-                current /= name
+            for component in asset.folders:
+                current /= component
                 _stat(current, directory=True, device=device)
             _image_stat(path, device)
             if os.name == "nt" and path.resolve(strict=True) != path:
                 raise ValueError(_UNKNOWN)
         except (OSError, ValueError):
+            return None
+        return asset
+
+    workers = 4 if os.name == "nt" and not for_lookup else 1
+    for asset in ordered_reads(list(candidates), inspect, workers=workers):
+        if asset is None:
             skipped += 1
-            continue
-        yield asset
+        else:
+            yield asset
     if skipped:
         warnings.append(f"已跳过 {skipped} 个路径有歧义或不可用的 Billfish 条目。")
 
 
-def _billfish(source, device, warnings=None):
+def _billfish(source, device, warnings=None, *, for_lookup=False):
     path = source.root / ".bf" / "billfish.db"
     before = _snapshot(path, device)
     try:
@@ -715,7 +760,18 @@ def _billfish(source, device, warnings=None):
             rows = (
                 []
                 if warnings is None
-                else list(_billfish_rows(source, db, device, warnings, tag_table, fields, before))
+                else list(
+                    _billfish_rows(
+                        source,
+                        db,
+                        device,
+                        warnings,
+                        tag_table,
+                        fields,
+                        before,
+                        for_lookup=for_lookup,
+                    )
+                )
             )
     except sqlite3.Error as exc:
         raise ValueError(_UNKNOWN) from exc
@@ -724,6 +780,13 @@ def _billfish(source, device, warnings=None):
     if len({row.key for row in rows}) != len(rows):
         raise ValueError(_UNKNOWN)
     return rows
+
+
+def _billfish_candidates(source: Source, warnings: list[str]) -> list[Asset]:
+    """Internal ID lookup only. These DB records have not passed filesystem checks."""
+    if source.kind != "billfish":
+        raise ValueError("仅适用于 Billfish 图库")
+    return _billfish(source, _root(source), warnings, for_lookup=True)
 
 
 def validate_source(source: Source) -> None:

@@ -193,3 +193,17 @@ class RankingTests(unittest.TestCase):
             post.assert_called_once()
             self.assertEqual(result["reused"], 1)
             self.assertEqual(result["indexed"], 2)
+
+    def test_revocation_during_online_search_blocks_the_next_call(self):
+        vector = [1.0] + [0.0] * 1023
+        with patch.object(vectors._Voyage, "_send", return_value=vector):
+            index.build_index(self.project, "main", **self.paid)
+
+        def revoke(*args):
+            self.project.change("main", preview=None)
+            return vector
+
+        with patch.object(vectors._Voyage, "_send", side_effect=revoke) as post:
+            with self.assertRaisesRegex(ValueError, "许可已更改"):
+                self.query("lamp", image=self.red, **self.paid)
+            self.assertEqual(post.call_count, 1)

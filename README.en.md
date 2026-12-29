@@ -30,7 +30,7 @@ Optional, project-local tools:
 
 ## For agents
 
-Read [AGENTS.md](AGENTS.md) before installing. The standard-library installer supports project-scoped OpenCode, Codex and Claude Code Skills. For an authorized, local checkout, preview a shared install with:
+Read [AGENTS.md](AGENTS.md) before installing. The standard-library installer supports project-scoped OpenCode, Codex and Claude Code Skills. We [tested discovery](https://github.com/refelo/personal-aesthetic-ai/actions/runs/52493445555) with OpenCode and Codex on Linux. For Claude Code we tested the files and configuration only. For an authorized, local checkout, preview a shared install with:
 
 ```sh
 python -I -B install.py --project "PROJECT" --client shared

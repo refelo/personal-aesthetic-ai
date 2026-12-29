@@ -1,3 +1,5 @@
+from contextlib import redirect_stderr, redirect_stdout
+import io
 import json
 import os
 from pathlib import Path
@@ -8,7 +10,8 @@ import unittest
 from unittest.mock import patch
 import zlib
 
-from personal_aesthetic_ai import moments as m
+from personal_aesthetic_ai import cli, moments as m, service
+from personal_aesthetic_ai.project import Project
 
 
 def _chunk(name, data):
@@ -26,6 +29,201 @@ PTS = (
     b"[Parsed_showinfo_2 @ 0000abcd] config in time_base: 1/1000000, frame_rate: 24/1\n"
     b"[Parsed_showinfo_2 @ 0000abcd] n:   0 pts:1125000 pts_time:1.125 fmt:rgb24\n"
 )
+
+
+class Unbind(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.object(m.subprocess, "run", side_effect=AssertionError))
+        tmp = self.enterContext(tempfile.TemporaryDirectory())
+        self.root = Path(tmp).resolve()
+        self.project = Project(self.root)
+        self.state = self.project.ensure_state()
+        self.folder = self.state / "moments"
+        self.source = self.root / "private.mov"
+        self.source.write_bytes(b"mock input")
+        example = Path(__file__).resolve().parents[1] / "examples" / "moment.json"
+        self.row = dict(json.loads(example.read_text("utf8")), capture_s=7, capture_end_s=7.1)
+        self.bound = dict(self.row, preview=True, source_path=str(self.source))
+        self.old = m.save_moment(self.state, self.bound)["id"]
+        self.file = self.folder / (self.old.split(":")[1] + ".json")
+
+    def unbind(self, mid, *, apply=False, fail=False):
+        out, err = io.StringIO(), io.StringIO()
+        args = ["--project", str(self.root), "moment", "unbind", mid]
+        if apply:
+            args.append("--apply")
+        with redirect_stdout(out), redirect_stderr(err):
+            code = cli.main(args)
+        self.assertEqual(code, 2 if fail else 0, err.getvalue())
+        if fail:
+            self.assertEqual(out.getvalue(), "")
+            error = json.loads(err.getvalue())["error"]
+            self.assertNotIn(str(self.root), error)
+            self.assertNotIn("private", error)
+            return
+        self.assertEqual(err.getvalue(), "")
+        data = json.loads(out.getvalue())
+        self.assertEqual(data, {"applied": apply, "old_id": mid, "new_id": data["new_id"]})
+        return data["new_id"]
+
+    def test_preview_then_revoke_one_without_probing_moved_source(self):
+        other = self.root / "other"
+        other.mkdir()
+        state = Project(other).ensure_state()
+        expected = m.save_moment(state, self.row)
+        same = m.save_moment(state, self.bound)
+        self.assertEqual(same["id"], self.old)
+        self.source.rename(self.source.with_suffix(".moved"))
+        original = self.file.read_bytes()
+        with (
+            patch.object(m, "_local", wraps=m._local) as local,
+            patch.object(m, "_digest", side_effect=AssertionError),
+            patch.object(Path, "iterdir", side_effect=AssertionError("no scans")),
+        ):
+            with (
+                patch.object(Path, "mkdir", side_effect=AssertionError),
+                patch.object(m.tempfile, "mkstemp", side_effect=AssertionError),
+            ):
+                new = self.unbind(self.old)
+            self.assertEqual(new, expected["id"])
+            self.assertNotEqual(new, self.old)
+            self.assertEqual(self.file.read_bytes(), original)
+            self.assertFalse((self.folder / (new.split(":")[1] + ".json")).exists())
+            self.assertEqual(self.unbind(self.old, apply=True), new)
+            self.assertNotIn(self.source, [call.args[0] for call in local.call_args_list])
+        self.assertFalse(self.file.exists())
+        self.assertEqual(m.find_moments(self.state, "纸船 00:12.480 capture_s=7"), [expected])
+        self.assertEqual(m.get_moment(state, self.old), same)
+        self.unbind(self.old, apply=True, fail=True)
+        self.unbind(new, apply=True, fail=True)
+        self.assertEqual(m.get_moment(self.state, new), expected)
+
+    def test_existing_text_reused_and_old_frame_id_no_longer_works(self):
+        text = m.save_moment(self.state, self.row)
+        dest = self.folder / (text["id"].split(":")[1] + ".json")
+        before = dest.stat()
+        other = m.save_moment(self.state, dict(self.bound, note="另一条"))
+        with patch.object(m, "_extract", return_value=PNG) as extract:
+            key, _ = service.frame(self.project, self.old)
+            with patch.object(m.tempfile, "mkstemp", side_effect=AssertionError):
+                self.assertEqual(self.unbind(self.old, apply=True), text["id"])
+            with self.assertRaises(OSError):
+                service.frame(self.project, key[6:].rpartition(":")[0])
+            with self.assertRaisesRegex(ValueError, "未授权"):
+                service.frame(self.project, text["id"])
+            extract.assert_called_once()
+            self.assertEqual(m.frame_bytes(self.state, other["id"]), PNG)
+        self.assertTrue(os.path.samestat(before, dest.stat()))
+        self.assertEqual(before.st_mtime_ns, dest.stat().st_mtime_ns)
+        self.assertEqual(self.source.read_bytes(), b"mock input")
+
+    def test_revoke_during_extraction_does_not_return_frame(self):
+        def revoke(*args):
+            self.unbind(self.old, apply=True)
+            return PNG
+
+        with (
+            patch.object(m, "_extract", side_effect=revoke),
+            self.assertRaises((OSError, ValueError)),
+        ):
+            m.frame_bytes(self.state, self.old)
+
+    def test_refuse_manual_edit_bad_id_and_unverified_project(self):
+        original = self.file.read_bytes()
+        for edited in (original + b"\n", b'{"note":"private"}', original.replace(b"7.1", b"7.2")):
+            self.file.write_bytes(edited)
+            for apply in (False, True):
+                self.unbind(self.old, apply=apply, fail=True)
+                self.assertEqual(self.file.read_bytes(), edited)
+        self.file.write_bytes(original)
+        for invalid in ("../private", "moment:" + "f" * 64, self.old + ".json"):
+            self.unbind(invalid, apply=True, fail=True)
+        self.project.owner.write_text('{"project":"private"}', encoding="utf8")
+        self.unbind(self.old, apply=True, fail=True)
+        self.assertEqual(list(self.folder.iterdir()), [self.file])
+        self.assertEqual(self.file.read_bytes(), original)
+
+    def test_refuse_conflicting_or_linked_text(self):
+        new = m.save_moment(self.state, self.row)["id"]
+        dest = self.folder / (new.split(":")[1] + ".json")
+        original = dest.read_bytes()
+        for data in (b"private", self.file.read_bytes(), original + b"\n"):
+            dest.write_bytes(data)
+            self.unbind(self.old, fail=True)
+            self.unbind(self.old, apply=True, fail=True)
+            self.assertEqual(dest.read_bytes(), data)
+            self.assertTrue(self.file.exists())
+        dest.write_bytes(original)
+        copy = self.root / "copy"
+        try:
+            copy.hardlink_to(dest)
+        except OSError:
+            self.skipTest("no hardlinks")
+        self.unbind(self.old, apply=True, fail=True)
+        self.assertTrue(dest.samefile(copy))
+        self.assertTrue(self.file.exists())
+
+    def test_replaced_binding_with_identical_bytes_is_preserved(self):
+        original = self.file.read_bytes()
+        before = self.file.stat()
+
+        def swap(fd):
+            self.file.rename(self.root / "saved")
+            self.file.write_bytes(original)
+            os.utime(self.file, ns=(before.st_atime_ns, before.st_mtime_ns))
+
+        with patch.object(os, "fsync", side_effect=swap):
+            self.unbind(self.old, apply=True, fail=True)
+        self.assertEqual(self.file.read_bytes(), original)
+
+    def test_text_appearing_during_write_is_not_overwritten(self):
+        new = self.unbind(self.old)
+        dest = self.folder / (new.split(":")[1] + ".json")
+        with patch.object(os, "fsync", side_effect=lambda fd: dest.write_bytes(b"private")):
+            self.unbind(self.old, apply=True, fail=True)
+        self.assertEqual(dest.read_bytes(), b"private")
+        self.assertTrue(self.file.exists())
+
+    def test_project_ownership_change_while_saving_keeps_old_binding(self):
+        def change_owner(fd):
+            self.project.owner.write_text('{"project":"other"}', encoding="utf8")
+
+        with patch.object(os, "fsync", side_effect=change_owner):
+            self.unbind(self.old, apply=True, fail=True)
+        self.assertEqual(list(self.folder.iterdir()), [self.file])
+
+    def test_corrupted_text_after_publication_does_not_retire_binding(self):
+        operation = "rename" if os.name == "nt" else "link"
+        publish = getattr(os, operation)
+
+        def corrupt(src, dest):
+            publish(src, dest)
+            path = Path(dest)
+            path.write_bytes(path.read_bytes().replace(b"7.1", b"7.2"))
+
+        with patch.object(os, operation, side_effect=corrupt):
+            self.unbind(self.old, apply=True, fail=True)
+        self.assertTrue(m.get_moment(self.state, self.old)["preview"])
+
+    def test_concurrent_writer_keeps_its_lock_and_binding(self):
+        lock = self.folder / ".write.lock"
+        lock.mkdir()
+        self.unbind(self.old, apply=True, fail=True)
+        with self.assertRaises(ValueError):
+            m.save_moment(self.state, self.row)
+        self.assertTrue(lock.is_dir())
+        self.assertTrue(self.file.exists())
+
+    def test_save_or_removal_failure_is_private_and_keeps_binding(self):
+        error = PermissionError(str(self.source))
+        with patch.object(os, "fsync", side_effect=error):
+            self.unbind(self.old, apply=True, fail=True)
+        self.assertEqual(list(self.folder.iterdir()), [self.file])
+        text = m.save_moment(self.state, self.row)
+        with patch.object(Path, "unlink", side_effect=error):
+            self.unbind(self.old, apply=True, fail=True)
+        self.assertEqual(m.get_moment(self.state, text["id"]), text)
+        self.assertTrue(m.get_moment(self.state, self.old)["preview"])
 
 
 class Moments(unittest.TestCase):
